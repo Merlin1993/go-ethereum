@@ -53,6 +53,10 @@ type Trie struct {
 	// Trie and never shares it).
 	resolvedNodes int64
 
+	// Only the pruning handle counts visits. Prefetch owns a separate trie.
+	disableSubtreeSkipping     bool
+	pruneVisited, pruneSkipped int64
+
 	// leafDelta accumulates live-leaf count changes since the last
 	// DrainLeafDelta: +1 for a newly inserted leaf, -1 for a deleted one.
 	// Domain extraction does NOT flow through insert/delete, so the mpt

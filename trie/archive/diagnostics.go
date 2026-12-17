@@ -2041,6 +2041,15 @@ func RecordMPTNodeStubCount(count int) {
 	}
 }
 
+// MPTPruneWork counts work since the trie was opened. ReusedEntries counts
+// new keys appended to buckets from earlier prunes, excluding overwrites.
+type MPTPruneWork struct {
+	VisitedNodes    int64 `json:"visited_nodes"`
+	SkippedSubtrees int64 `json:"skipped_subtrees"`
+	ReusedEntries   int64 `json:"reused_entries"`
+	CreatedBuckets  int64 `json:"created_buckets"`
+}
+
 // SetMPTPruneDiagnostics adds one hot-layer (mpt) prune's outcome to the
 // cumulative diagnostics: leaves extracted, nodes the extraction resolved,
 // and the extract/mount phase split. Called once per PruneNextShard.

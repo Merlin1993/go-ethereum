@@ -26,7 +26,7 @@ var (
 	stressUpdatesPerBatch           = flag.Int("stressUpdatesPerBatch", -1, "Random update operations per commit batch in TestArchiveTrieStress; negative defaults to stressBatchSize")
 	stressGetsPerBatch              = flag.Int("stressGetsPerBatch", 1000, "Random Get operations per commit batch in TestArchiveTrieStress")
 	stressGetMissPercent            = flag.Int("stressGetMissPercent", 50, "Percent of random Get operations targeting likely non-existent keys")
-	stressBaseDir                   = flag.String("stressBaseDir", "F:\\trie_stress_depth16_batch1000_delete_values", "Base directory for TestArchiveTrieStress")
+	stressBaseDir                   = flag.String("stressBaseDir", "", "New output directory for TestArchiveTrieStress (opt-in)")
 	stressMaxPool                   = flag.Int("stressMaxPool", 10000000, "Maximum sliding key pool size in TestArchiveTrieStress")
 	stressShardDepth                = flag.Int("stressShardDepth", 16, "Shard depth for TestArchiveTrieStress; 20 means 1,048,576 shards")
 	stressDestructiveCommit         = flag.Bool("stressDestructiveCommit", true, "Unload committed shard nodes during TestArchiveTrieStress commits")
@@ -184,6 +184,9 @@ func (db *stressDBAdapter) DeleteBucket(hash []byte) error {
 // 内存使用爆炸,查看下是不是哪里有问题.
 // TestArchiveTrieStress: Stress test for Archive Trie with sliding window updates
 func TestArchiveTrieStress(t *testing.T) {
+	if *stressBaseDir == "" {
+		t.Skip("set -stressBaseDir to a new directory to run the synthetic stress test")
+	}
 	// 1. 测试参数
 	TargetItems := 1000000000 // 总目标量 (5亿)
 	EpochItems := 100000      // 一个统计周期 (10万条)
@@ -218,23 +221,21 @@ func TestArchiveTrieStress(t *testing.T) {
 		t.Fatalf("stressNodeStorage must be hash or path, got %q", *stressNodeStorage)
 	}
 
-	baseDir := *stressBaseDir
-	if err := os.MkdirAll(baseDir, 0755); err != nil {
-		t.Fatalf("Failed to create stress base directory %s: %v", baseDir, err)
+	baseDir := filepath.Clean(*stressBaseDir)
+	if err := os.MkdirAll(filepath.Dir(baseDir), 0755); err != nil {
+		t.Fatal(err)
+	}
+	// Exclusively claim a fresh directory. Never remove or truncate a prior run.
+	if err := os.Mkdir(baseDir, 0755); err != nil {
+		t.Fatalf("stress test requires a new directory %s: %v", baseDir, err)
 	}
 
 	// Create fixed directories for the stress test results
 	stateDir := filepath.Join(baseDir, "asct_state_db")
 
-	// Try to clean up previous runs
-	os.RemoveAll(stateDir)
-
-	if err := os.MkdirAll(stateDir, 0755); err != nil {
+	if err := os.Mkdir(stateDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-
-	// Cleanup at the end (optional, commented out for manual inspection)
-	// defer os.RemoveAll(stateDir)
 
 	// 初始化 DB
 	var (
@@ -292,9 +293,11 @@ func TestArchiveTrieStress(t *testing.T) {
 
 	// 4. CSV 设置
 	resultsDir := filepath.Join(baseDir, "results")
-	os.MkdirAll(resultsDir, 0755)
+	if err := os.Mkdir(resultsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
 	csvPath := filepath.Join(resultsDir, "asct_stress_test.csv")
-	csvFile, err := os.Create(csvPath)
+	csvFile, err := os.OpenFile(csvPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,251 @@
+// Test-only observer compiled into mpt by replay_check.py for one fresh replay.
+// All callbacks run under the existing trie lock except the final report.
+package mpt
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
+	"slices"
+
+	"github.com/ethereum/go-ethereum/trie/archive/mpt/dmt"
+	gethtrie "github.com/ethereum/go-ethereum/trie/archive/mpt/hx"
+)
+
+type shadowBucket struct {
+	full    dmt.Bucket
+	archive dmt.Archive
+	keys    []dmt.Key
+	popped  bool
+	prefix  uint16
+}
+
+type shadowRun struct {
+	buckets                                                            map[string]*shadowBucket
+	Created, Appended, Replaced, Deleted, Moved, Reused, Emptied       int
+	MemberChecks, AbsenceChecks, Rebuilds, Live, ArchivedKeys, MaxSize int
+	FinalMembers, ForcedAbsences, CorruptRejected, TruncatedRejected   int
+}
+
+func (r *shadowRun) insert(b *bucket, entries []gethtrie.ExtractedEntry, create bool) {
+	if r.buckets == nil {
+		r.buckets = make(map[string]*shadowBucket)
+	}
+	id := string(b.path)
+	s := r.buckets[id]
+	if create {
+		if s != nil {
+			panic("duplicate bucket ID")
+		}
+		s = &shadowBucket{full: dmt.New()}
+		r.buckets[id] = s
+		r.Created++
+	}
+	for _, e := range entries {
+		k := dmt.Key(e.Key)
+		if j := slices.Index(s.keys, k); j >= 0 {
+			if _, err := s.archive.Resurrect(&s.full, k); err != nil {
+				panic(err)
+			}
+			s.pop(j)
+			r.Replaced++
+		}
+		if s.popped {
+			r.Reused++
+			s.popped = false
+		}
+		expected := s.full
+		entry := dmt.Entry{Key: k, Value: e.Value}
+		if err := expected.BlindAppend(entry); err != nil {
+			panic(err)
+		}
+		if err := s.archive.Append(&s.full, entry); err != nil || s.full != expected {
+			panic(fmt.Sprintf("append %x: %v", b.path, err))
+		}
+		s.keys = append(s.keys, k)
+		r.Appended++
+	}
+	r.check(b, s)
+}
+
+func (s *shadowBucket) pop(j int) {
+	last := len(s.keys) - 1
+	s.keys[j] = s.keys[last]
+	s.keys = s.keys[:last]
+	s.popped = true
+}
+
+func (r *shadowRun) remove(b *bucket, key, value []byte) {
+	s := r.buckets[string(b.path)]
+	k := dmt.Key(key)
+	j := slices.Index(s.keys, k)
+	if j < 0 {
+		panic("key not in DMT")
+	}
+	p, err := s.archive.Prove(&s.full, k, dmt.Removal)
+	if err != nil {
+		panic(err)
+	}
+	next := s.full
+	v, err := next.Remove(k, p)
+	if err != nil || !bytes.Equal(v, value) {
+		panic("removal value mismatch")
+	}
+	v, err = s.archive.Resurrect(&s.full, k)
+	if err != nil || !bytes.Equal(v, value) || s.full != next {
+		panic("archive mutation mismatch")
+	}
+	if j != len(s.keys)-1 {
+		r.Moved++
+	}
+	s.pop(j)
+	r.Deleted++
+	r.check(b, s)
+	if b.count == 0 {
+		r.Emptied++
+		delete(r.buckets, string(b.path))
+	}
+}
+
+func (r *shadowRun) lookup(b *bucket, key []byte) {
+	s := r.buckets[string(b.path)]
+	k := dmt.Key(key)
+	if value, ok := b.entries[string(key)]; ok {
+		p, err := s.archive.Prove(&s.full, k, dmt.Member)
+		if err != nil {
+			panic(err)
+		}
+		got, err := s.full.VerifyMember(k, p)
+		if err != nil || !bytes.Equal(got, value) {
+			panic("DMT lookup mismatch")
+		}
+		r.MemberChecks++
+	} else {
+		p, err := s.archive.Prove(&s.full, k, dmt.Absent)
+		if err != nil || !s.full.VerifyAbsent(k, p) {
+			panic("DMT false positive proof failed")
+		}
+		r.AbsenceChecks++
+	}
+}
+
+// Rebuild from ECMH's authoritative values in independent swap-and-pop
+// order. No incremental tree helper or cache participates in this root.
+func (r *shadowRun) check(b *bucket, s *shadowBucket) {
+	n := b.count
+	if len(s.keys) != n || len(b.entries) != n || s.full.Count() != n {
+		panic("count drift")
+	}
+	r.MaxSize = max(n, r.MaxSize)
+	hashes := make([][32]byte, n)
+	for i, k := range s.keys {
+		value, ok := b.entries[string(k[:])]
+		if !ok || !slices.Contains(s.full.Candidates(k), uint8(i)) {
+			panic("missing key or wrong index")
+		}
+		hashes[i] = sha256.Sum256(append([]byte{0}, bucketItem(k[:], value)...))
+	}
+	for len(hashes) > 1 {
+		for j := 0; j < len(hashes); j += 2 {
+			h := hashes[j]
+			if j+1 < len(hashes) {
+				h = sha256.Sum256(append(append([]byte{1}, h[:]...), hashes[j+1][:]...))
+			}
+			hashes[j/2] = h
+		}
+		hashes = hashes[:(len(hashes)+1)/2]
+	}
+	root := sha256.Sum256(nil)
+	if n != 0 {
+		root = hashes[0]
+	}
+	if s.full.Root() != root {
+		panic("rebuild mismatch")
+	}
+	prefix := b.prefixBuf[:(int(b.prefixBits)+7)/8]
+	s.prefix = b.prefixBits
+	stub, record, err := s.full.Stub(b.path, b.prefixBits, prefix)
+	if err != nil {
+		panic(err)
+	}
+	restored, err := dmt.Open(stub, b.prefixBits, prefix, record)
+	if err != nil || restored != s.full {
+		panic("stub mismatch")
+	}
+	s.full = restored
+	r.Rebuilds++
+}
+
+// Force a false positive under the bucket's actual coverage prefix.
+// These probes are separate from the trace and never mutate the trie.
+func (r *shadowRun) forceMiss(s *shadowBucket) {
+	if s.prefix > 224 {
+		return
+	}
+	k := s.keys[0]
+	for i := uint32(0); i < 1000000; i++ {
+		binary.BigEndian.PutUint32(k[28:], i)
+		if len(s.full.Candidates(k)) == 0 || slices.Contains(s.keys, k) {
+			continue
+		}
+		proof, err := s.archive.Prove(&s.full, k, dmt.Absent)
+		if err != nil || len(proof) == 0 || !s.full.VerifyAbsent(k, proof) {
+			panic("forced absence failed")
+		}
+		r.ForcedAbsences++
+		if s.full.VerifyAbsent(k, proof[:len(proof)-1]) {
+			panic("accepted truncation")
+		}
+		r.TruncatedRejected++
+		proof[0] ^= 1
+		if s.full.VerifyAbsent(k, proof) {
+			panic("accepted corruption")
+		}
+		r.CorruptRejected++
+		return
+	}
+	panic("no collision found")
+}
+
+func (t *Trie) ShadowReport(oracle map[string]string) any {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	r := &t.shadow
+	r.Live = len(r.buckets)
+	var ids []string
+	for id, s := range r.buckets {
+		ids = append(ids, id)
+		r.ArchivedKeys += len(s.keys)
+		for _, k := range s.keys {
+			proof, err := s.archive.Prove(&s.full, k, dmt.Member)
+			if err != nil {
+				panic(err)
+			}
+			v, err := s.full.VerifyMember(k, proof)
+			expected, found := oracle[string(k[:])]
+			if err != nil || !found || string(v) != expected {
+				panic("final DMT value mismatch")
+			}
+			r.FinalMembers++
+		}
+	}
+	slices.Sort(ids)
+	slices.SortStableFunc(ids, func(a, b string) int { return len(r.buckets[b].keys) - len(r.buckets[a].keys) })
+	for _, id := range ids {
+		if r.ForcedAbsences == 12 {
+			break
+		}
+		r.forceMiss(r.buckets[id])
+	}
+	if r.Live >= 12 && r.ForcedAbsences != 12 {
+		panic("insufficient forced misses")
+	}
+	if int64(r.ArchivedKeys)+t.liveHotLeaves != int64(len(oracle)) {
+		panic("logical count mismatch")
+	}
+	if int64(r.Live) != int64(t.bucketSeq)-int64(r.Emptied) || r.ArchivedKeys != r.Appended-r.Deleted-r.Replaced {
+		panic("bucket accounting")
+	}
+	return *r
+}

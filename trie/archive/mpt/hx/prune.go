@@ -34,6 +34,26 @@ func aggExcludesEpoch(agg uint8, evict byte) bool {
 	return agg == aggZero // all zeros: no one epoch below
 }
 
+// SetSubtreeSkipping controls only the epoch-summary shortcut. Prefix routing,
+// leaf expiry and aggregate maintenance are identical in both modes.
+func (t *Trie) SetSubtreeSkipping(enabled bool) {
+	t.disableSubtreeSkipping = !enabled
+}
+
+// LastExtractionWork counts visits to short/full nodes (not hash references)
+// and branches skipped by the epoch summary, excluding domain filters.
+func (t *Trie) LastExtractionWork() (visited, skipped int64) {
+	return t.pruneVisited, t.pruneSkipped
+}
+
+func (t *Trie) canSkip(agg uint8, evict byte) bool {
+	if t.disableSubtreeSkipping || !aggExcludesEpoch(agg, evict) {
+		return false
+	}
+	t.pruneSkipped++
+	return true
+}
+
 // ExtractDomain removes every leaf under the domain prefix whose epoch equals
 // evictEpoch and returns the extracted entries in path order. This is
 // Algorithm 1 phases 1/2/4 of the paper:
@@ -70,6 +90,7 @@ func (t *Trie) extractDomain(prefix []byte, tailBits, tailValue byte, evictEpoch
 	if t.committed {
 		return nil, ErrCommitted
 	}
+	t.pruneVisited, t.pruneSkipped = 0, 0
 	var out []ExtractedEntry
 	n, _, err := t.extract(t.root, nil, prefix, tailBits, tailValue, evictEpoch, inDomain, &out)
 	if err != nil {
@@ -116,6 +137,7 @@ func (t *Trie) extract(n node, path []byte, domain []byte, tailBits, tailValue, 
 		return nn, true, nil
 
 	case *shortNode:
+		t.pruneVisited++
 		if !inside {
 			// Navigation mode: match the remaining domain prefix against the
 			// compressed segment.
@@ -136,7 +158,7 @@ func (t *Trie) extract(n node, path []byte, domain []byte, tailBits, tailValue, 
 				}
 				// Extension: its aggregate is trustworthy for the whole
 				// subtree — CanSkip applies here too.
-				if aggExcludesEpoch(n.Agg, evict) {
+				if t.canSkip(n.Agg, evict) {
 					return n, false, nil
 				}
 				return t.extractShortChild(n, path, domain, tailBits, tailValue, evict, inDomain, out)
@@ -146,7 +168,7 @@ func (t *Trie) extract(n node, path []byte, domain []byte, tailBits, tailValue, 
 				// Leaf path covers the domain prefix: in-domain by construction.
 				return t.extractLeaf(n, path, evict, inDomain, out)
 			}
-			if aggExcludesEpoch(n.Agg, evict) {
+			if t.canSkip(n.Agg, evict) {
 				return n, false, nil
 			}
 			return t.extractShortChild(n, path, domain, tailBits, tailValue, evict, inDomain, out)
@@ -158,12 +180,13 @@ func (t *Trie) extract(n node, path []byte, domain []byte, tailBits, tailValue, 
 		if _, isLeaf := n.Val.(valueNode); isLeaf {
 			return t.extractLeaf(n, path, evict, inDomain, out)
 		}
-		if aggExcludesEpoch(n.Agg, evict) {
+		if t.canSkip(n.Agg, evict) {
 			return n, false, nil // CanSkip: do not touch the subtree
 		}
 		return t.extractShortChild(n, path, domain, tailBits, tailValue, evict, inDomain, out)
 
 	case *fullNode:
+		t.pruneVisited++
 		if !inside {
 			// Navigation: follow the single nibble towards the domain.
 			idx := domain[len(path)]
@@ -171,7 +194,7 @@ func (t *Trie) extract(n node, path []byte, domain []byte, tailBits, tailValue, 
 			if child == nil {
 				return n, false, nil // empty domain
 			}
-			if aggExcludesEpoch(n.getAgg(int(idx)), evict) {
+			if t.canSkip(n.getAgg(int(idx)), evict) {
 				return n, false, nil
 			}
 			nc, changed, err := t.extract(child, concat(path, idx), domain, tailBits, tailValue, evict, inDomain, out)
@@ -213,7 +236,7 @@ func (t *Trie) extract(n node, path []byte, domain []byte, tailBits, tailValue, 
 			if tailBits != 0 && len(path) == len(domain) && byte(i)>>(4-tailBits) != tailValue {
 				continue // Different logical domain within this nibble subtree.
 			}
-			if aggExcludesEpoch(n.getAgg(i), evict) {
+			if t.canSkip(n.getAgg(i), evict) {
 				continue // CanSkip: zero access to this subtree
 			}
 			nc, childChanged, err := t.extract(child, concat(path, byte(i)), domain, tailBits, tailValue, evict, inDomain, out)
@@ -389,18 +412,20 @@ func (t *Trie) shrinkFull(n *fullNode, path []byte) (node, bool, error) {
 	return &shortNode{Key: []byte{byte(pos)}, Val: child, Agg: subtreeAggOf(child), Stubs: n.Stubs, flags: t.newFlag()}, true, nil
 }
 
-// foldShortChain flattens a merged short node whose Val is itself a
-// shortNode. Adjacent short segments violate the canonical MPT form the
-// geth-derived hasher/committer rely on (the committer never collapses
-// short->short links, so an unflattened chain is embedded raw — with the
-// epoch/agg/stub fields it exceeds the 32-byte embedding limit and the
-// decoder rejects it: the D2 nib3 "oversized embedded node" failure).
+// foldShortChain flattens adjacent short nodes except for a stub-bearing
+// extension above a leaf. The hasher and committer support that link.
 // innerPath is the trie path of the currently absorbed Val node; every
 // folded node's path is marked deleted. Deepest node's metadata wins.
 func (t *Trie) foldShortChain(merged *shortNode, innerPath []byte) *shortNode {
 	for {
 		inner, ok := merged.Val.(*shortNode)
 		if !ok {
+			return merged
+		}
+		// A nested reduction can expose a leaf after shrinkFull already
+		// checked its direct child. Folding again would put the stubs on a
+		// leaf that extractLeaf removes on its next expiry.
+		if _, leaf := inner.Val.(valueNode); leaf && merged.Stubs != nil {
 			return merged
 		}
 		t.tracer.onDelete(innerPath)

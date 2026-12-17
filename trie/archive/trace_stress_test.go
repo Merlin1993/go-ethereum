@@ -25,6 +25,8 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethdb"
 	"github.com/ethereum/go-ethereum/ethdb/leveldb"
+	"github.com/ethereum/go-ethereum/trie/archive/cuckoo"
+	"github.com/ethereum/go-ethereum/trie/archive/mpt/dmt"
 	trieutils "github.com/ethereum/go-ethereum/trie/utils"
 	"github.com/shirou/gopsutil/process"
 )
@@ -71,6 +73,10 @@ var (
 	traceStressSplitArchiveDB             = flag.Bool("traceStressSplitArchiveDB", false, "Store MPTA archive payloads in archive_db and all other records in state_db; report both physical directory sizes per window")
 	traceStressCuckooBuckets              = flag.Int("traceStressCuckooBuckets", 32, "Archive cuckoo filter bucket count")
 	traceStressCuckooSlots                = flag.Int("traceStressCuckooSlots", 4, "Archive cuckoo filter slots per bucket")
+	traceStressBucketScheme               = flag.String("traceStressBucketScheme", "ecmh", "MPT archive commitment: ecmh or dmt")
+	traceStressCheckValues                = flag.Bool("traceStressCheckValues", false, "Small correctness runs only: check every read and the final state against a memory map")
+	traceStressDisableBucketReuse         = flag.Bool("traceStressDisableBucketReuse", false, "V20 MPT: do not fill buckets from previous pruning steps")
+	traceStressDisableSubtreeSkipping     = flag.Bool("traceStressDisableSubtreeSkipping", false, "V20 MPT: ignore epoch summaries during traversal, preserving leaf expiry")
 	traceStressFullBucketsBeforeSplit     = flag.Int("traceStressFullBucketsBeforeSplit", 2, "Full archive buckets at one logical prefix before routing new entries one bit deeper")
 	traceStressMPTVerifyAtCommit          = flag.Bool("traceStressMPTVerifyAtCommit", false, "MPT: audit every distinct redeemed bucket before the block's final commit")
 	traceStressMPTVerifyBucketWorkers     = flag.Int("traceStressMPTVerifyBucketWorkers", 8, "MPT: concurrent bucket audit workers")
@@ -456,6 +462,9 @@ func blockDistributionSummary(counts, proofBytes []int64) map[string]any {
 // bucketCapacityMetadata reports the mpt bucket capacity M registered by the
 // hot-layer hook package; nil when the hook is absent (amt runs).
 func bucketCapacityMetadata() any {
+	if *traceStressBucketScheme == "dmt" {
+		return dmt.Capacity
+	}
 	if TraceMPTBucketCapacity > 0 {
 		return TraceMPTBucketCapacity
 	}
@@ -631,12 +640,15 @@ type TraceHotTrie interface {
 // rather than a positional argument list because the set keeps growing with each
 // backend experiment, and a positional signature would churn on every addition.
 type TraceHotTrieSpec struct {
+	BucketScheme              string
 	Kind                      string
 	DB                        KVStore
 	ShardDepthBits            int
 	CuckooBuckets             int
 	CuckooSlots               int
 	FullBucketsBeforeSplit    int
+	DisableBucketReuse        bool
+	DisableSubtreeSkipping    bool
 	ActivateArchivedKeyOnRead bool
 	Backend                   string
 	CleanCacheBytes           int
@@ -1161,8 +1173,26 @@ func TestArchiveStemTraceStress(t *testing.T) {
 	if *traceStressShardDepth < 1 || *traceStressShardDepth > 30 {
 		t.Fatalf("invalid traceStressShardDepth %d", *traceStressShardDepth)
 	}
-	if *traceStressCuckooBuckets <= 0 || *traceStressCuckooSlots <= 0 {
+	slots := *traceStressCuckooSlots
+	if *traceStressBucketScheme == "dmt" {
+		explicit := false
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "traceStressCuckooSlots" {
+				explicit = true
+			}
+		})
+		if !explicit {
+			slots = cuckoo.IndexedSlots
+		}
+		if *traceStressCuckooBuckets != cuckoo.IndexedBuckets || slots != cuckoo.IndexedSlots {
+			t.Fatal("DMT requires a 32x5 indexed filter")
+		}
+	}
+	if *traceStressCuckooBuckets <= 0 || slots <= 0 {
 		t.Fatalf("traceStressCuckooBuckets and traceStressCuckooSlots must be positive")
+	}
+	if *traceStressBucketScheme != "ecmh" && (*traceStressBucketScheme != "dmt" || *traceStressHotLayer != "mpt" || *traceStressDisableArchive) {
+		t.Fatal("bucket scheme must be ecmh or dmt (DMT requires enabled MPT archive)")
 	}
 	if *traceStressFullBucketsBeforeSplit < 1 {
 		t.Fatal("traceStressFullBucketsBeforeSplit must be positive")
@@ -1172,6 +1202,10 @@ func TestArchiveStemTraceStress(t *testing.T) {
 	}
 	if *traceStressPruneEveryBatches > 0 && *traceStressPruneEveryBlocks > 0 {
 		t.Fatal("traceStressPruneEveryBatches and traceStressPruneEveryBlocks are mutually exclusive")
+	}
+	if (*traceStressDisableBucketReuse || *traceStressDisableSubtreeSkipping) &&
+		(*traceStressHotLayer != "mpt" || *traceStressDisableArchive || (*traceStressPruneEveryBatches == 0 && *traceStressPruneEveryBlocks == 0)) {
+		t.Fatal("V20 pruning ablations require an enabled MPT archive and a pruning cadence")
 	}
 	if *traceStressSplitArchiveDB && *traceStressHotLayer != "mpt" {
 		t.Fatal("traceStressSplitArchiveDB requires traceStressHotLayer=mpt")
@@ -1269,7 +1303,11 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		"epoch_bitmap":              *traceStressHotLayer == "mpt",
 		"hot_value_layout":          map[bool]string{true: "inline", false: "flatref"}[*traceStressHotLayer == "mpt"],
 		"archive_bucket_capacity":   bucketCapacityMetadata(),
+		"bucket_scheme":             *traceStressBucketScheme,
+		"check_values":              *traceStressCheckValues,
 		"full_buckets_before_split": *traceStressFullBucketsBeforeSplit,
+		"disable_bucket_reuse":      *traceStressDisableBucketReuse,
+		"disable_subtree_skipping":  *traceStressDisableSubtreeSkipping,
 		"trie_backend":              *traceStressTrieBackend,
 		"clean_cache_mb":            *traceStressPathCleanCacheMB,
 		"write_buffer_mb":           *traceStressPathWriteBufferMB,
@@ -1277,14 +1315,17 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		"archive_resident_entries":  *traceStressArchiveResidentEntries,
 		"archive_period_ops":        archivePeriodOps,
 		"cuckoo_buckets":            *traceStressCuckooBuckets,
-		"cuckoo_slots":              *traceStressCuckooSlots,
+		"cuckoo_slots":              slots,
 		"mpt_verify_at_commit":      *traceStressMPTVerifyAtCommit,
 		"mpt_verify_bucket_workers": *traceStressMPTVerifyBucketWorkers,
 		"mpt_verify_item_workers":   *traceStressMPTVerifyItemWorkers,
 		"archive_bucket_size": func() int {
+			if *traceStressBucketScheme == "dmt" {
+				return dmt.Capacity
+			}
 			c := DefaultConfig()
 			c.CuckooBuckets = *traceStressCuckooBuckets
-			c.CuckooSlots = *traceStressCuckooSlots
+			c.CuckooSlots = slots
 			return c.ResolveArchiveBucketSize()
 		}(),
 		"leveldb_cache_mb":               512,
@@ -1343,7 +1384,7 @@ func TestArchiveStemTraceStress(t *testing.T) {
 	config.AsyncPrune = *traceStressAsyncPrune
 	config.PhysicalDelete = false
 	config.CuckooBuckets = *traceStressCuckooBuckets
-	config.CuckooSlots = *traceStressCuckooSlots
+	config.CuckooSlots = slots
 	backend := NewTrie(nil, &stressDBAdapter{stateStore}, NewPooledKeccakHasher(), config, true)
 	stateAdapter := &stressDBAdapter{stateStore}
 	var hotBackend TraceHotTrie = backend
@@ -1361,8 +1402,11 @@ func TestArchiveStemTraceStress(t *testing.T) {
 			DB:                        &stressDBAdapter{stateStore},
 			ShardDepthBits:            *traceStressShardDepthBits,
 			CuckooBuckets:             *traceStressCuckooBuckets,
-			CuckooSlots:               *traceStressCuckooSlots,
+			CuckooSlots:               slots,
+			BucketScheme:              *traceStressBucketScheme,
 			FullBucketsBeforeSplit:    *traceStressFullBucketsBeforeSplit,
+			DisableBucketReuse:        *traceStressDisableBucketReuse,
+			DisableSubtreeSkipping:    *traceStressDisableSubtreeSkipping,
 			ActivateArchivedKeyOnRead: *traceStressActivateArchivedKeyOnRead,
 			Backend:                   *traceStressTrieBackend,
 			CleanCacheBytes:           *traceStressPathCleanCacheMB << 20,
@@ -1394,6 +1438,12 @@ func TestArchiveStemTraceStress(t *testing.T) {
 	getValue := hotBackend.Get
 	putValue := hotBackend.Put
 	deleteValue := hotBackend.Delete
+	// Capture only at window boundaries, outside the measured prune path.
+	workSource, hasPruneWork := hotBackend.(interface{ PruneWorkStats() MPTPruneWork })
+	if *traceStressHotLayer == "mpt" && !hasPruneWork {
+		t.Fatal("missing MPT pruning work counters")
+	}
+	var previousWork MPTPruneWork
 	workingTrieOpenStats := func() (count, nanos int64) {
 		if recorder, ok := hotBackend.(interface{ WorkingTrieOpenStats() (int64, int64) }); ok {
 			return recorder.WorkingTrieOpenStats()
@@ -1412,6 +1462,37 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		deleteValue = stemTrie.Delete
 		cacheDiagnostics = stemTrie.CacheDiagnostics
 		classifyAccess = classifyTraceStressAccess
+	}
+	// Keep the reference map out of the normal performance path.
+	var expectedValues map[string]string
+	if *traceStressCheckValues {
+		expectedValues = make(map[string]string)
+		if rec.Blocks > 0 {
+			arm.TrialEach(func(k, v []byte) bool { expectedValues[string(k)] = string(v); return true })
+		}
+		get, put, del := getValue, putValue, deleteValue
+		getValue = func(k []byte) ([]byte, error) {
+			v, err := get(k)
+			want, present := expectedValues[string(k)]
+			if (err == nil) != present || string(v) != want || (!present && !errors.Is(err, ErrNodeNotFound)) {
+				t.Fatalf("read mismatch for %x: got %x (%v), want %x present=%v", k, v, err, want, present)
+			}
+			return v, err
+		}
+		putValue = func(k, v []byte) error {
+			if err := put(k, v); err != nil {
+				return err
+			}
+			expectedValues[string(k)] = string(v)
+			return nil
+		}
+		deleteValue = func(k []byte) error {
+			if err := del(k); err != nil {
+				return err
+			}
+			delete(expectedValues, string(k))
+			return nil
+		}
 	}
 	batch := newStressBatcher(backend.db.NewBatch())
 	defer batch.Reset()
@@ -1513,7 +1594,11 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		"Working_Trie_Open_Counted_N", "Working_Trie_Open_Counted_ms",
 		"Comparative_Excl_Working_Trie_Open_ms", "Operations_Excl_Working_Trie_Open_Per_Sec",
 	)
-	header = append(header, "Manual_Compact", "Input_SHA256", "Manual_Compact_ms", "Window_Root")
+	if hasPruneWork {
+		header = append(header, "Prune_Visited_Nodes", "Prune_Skipped_Subtrees", "Prune_Reused_Entries", "Prune_Created_Buckets")
+	}
+	header = append(header, "Before_Compact_State_Bytes", "Before_Compact_Full_Node_DB_Bytes", "Before_Compact_Archive_DB_Bytes",
+		"Manual_Compact", "Input_SHA256", "Manual_Compact_ms", "Window_Root")
 	if err := metrics.Write(header); err != nil {
 		t.Fatal(err)
 	}
@@ -1591,8 +1676,15 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		return time.Since(pruneStart), nil
 	}
 
+	measureState := func() (full, archive int64) {
+		full = getDirSize(stateDir)
+		if *traceStressSplitArchiveDB {
+			archive = getDirSize(archiveDir)
+		}
+		return full, archive
+	}
 	flushWindow := func(batchNumber int64) {
-		manual := doCompact(window.lastBlock)
+		manual := *traceStressCompactPerWindow && doCompact(window.lastBlock)
 		currentBucketIO := CurrentMPTBucketReadIOStats()
 		window.bucketIO = currentBucketIO.Sub(prevBucketIO)
 		prevBucketIO = currentBucketIO
@@ -1626,14 +1718,7 @@ func TestArchiveStemTraceStress(t *testing.T) {
 				rss = info.RSS
 			}
 		}
-		// Per-window storage compaction (user ruling 2026-10-12): compact the
-		// LevelDB BEFORE measuring State_Bytes so the storage curve reflects
-		// live data only — engine dead bytes (tombstones/overwritten versions
-		// not yet reclaimed) are reclaimed at every window boundary. Runs at
-		// the boundary where no business batch is in flight, so business
-		// latency timing is untouched; its own duration is reported in the
-		// per-window log line, not in any r/wall metric.
-		var compactDuration time.Duration
+		// Measure after the existing flush, outside business and compaction timing.
 		if *traceStressCompactPerWindow {
 			// Split storage must persist all pathdb diff and buffer nodes before
 			// recording the physical full-node directory. The legacy Flush leaves
@@ -1651,21 +1736,20 @@ func TestArchiveStemTraceStress(t *testing.T) {
 					t.Fatalf("per-window hot-layer flush: %v", err)
 				}
 			}
-			if manual {
-				compactStart := time.Now()
-				if err := stateAdapter.Compact(); err != nil {
-					t.Fatalf("per-window compaction: %v", err)
-				}
-				compactDuration = time.Since(compactStart)
-				fmt.Printf("[TRACE_STRESS] batch=%d compact_ms=%d\n", batchNumber, compactDuration.Milliseconds())
+		}
+		beforeFull, beforeArchive := measureState()
+		fullNodeDBBytes, archiveDBBytes := beforeFull, beforeArchive
+		var compactDuration time.Duration
+		if manual {
+			compactStart := time.Now()
+			if err := stateAdapter.Compact(); err != nil {
+				t.Fatalf("per-window compaction: %v", err)
 			}
+			compactDuration = time.Since(compactStart)
+			fmt.Printf("[TRACE_STRESS] batch=%d compact_ms=%d\n", batchNumber, compactDuration.Milliseconds())
+			fullNodeDBBytes, archiveDBBytes = measureState()
 		}
 		diag := LastCommitDiagnostics()
-		fullNodeDBBytes := getDirSize(stateDir)
-		archiveDBBytes := int64(0)
-		if *traceStressSplitArchiveDB {
-			archiveDBBytes = getDirSize(archiveDir)
-		}
 		stateBytes := fullNodeDBBytes + archiveDBBytes
 		var pathBufferedBytes, pathDiffBytes int64
 		if ps, ok := hotBackend.(interface {
@@ -1845,7 +1929,17 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		)
 		prevGCPauseNs = mem.PauseTotalNs
 		prevGCNum = mem.NumGC
-		row = append(row, strconv.FormatBool(manual), j.digest(), strconv.FormatFloat(float64(compactDuration)/1e6, 'f', 3, 64), fmt.Sprintf("%x", lastRoot))
+		if hasPruneWork {
+			work := workSource.PruneWorkStats()
+			row = append(row,
+				strconv.FormatInt(work.VisitedNodes-previousWork.VisitedNodes, 10),
+				strconv.FormatInt(work.SkippedSubtrees-previousWork.SkippedSubtrees, 10),
+				strconv.FormatInt(work.ReusedEntries-previousWork.ReusedEntries, 10),
+				strconv.FormatInt(work.CreatedBuckets-previousWork.CreatedBuckets, 10))
+			previousWork = work
+		}
+		row = append(row, strconv.FormatInt(beforeFull+beforeArchive, 10), strconv.FormatInt(beforeFull, 10), strconv.FormatInt(beforeArchive, 10),
+			strconv.FormatBool(manual), j.digest(), strconv.FormatFloat(float64(compactDuration)/1e6, 'f', 3, 64), fmt.Sprintf("%x", lastRoot))
 		if err := metrics.Write(row); err != nil {
 			t.Fatal(err)
 		}
@@ -2249,6 +2343,19 @@ func TestArchiveStemTraceStress(t *testing.T) {
 	j.seq += priorBlocks
 	j.total += priorOps
 	rec.Schedule, rec.Version, rec.Hot = arm.TrialSchedule()
+	if expectedValues != nil {
+		arm.TrialEach(func(k, v []byte) bool {
+			want, ok := expectedValues[string(k)]
+			if !ok || want != string(v) {
+				t.Fatalf("terminal mismatch for %x", k)
+			}
+			delete(expectedValues, string(k))
+			return true
+		})
+		if len(expectedValues) != 0 {
+			t.Fatalf("missing %d terminal keys", len(expectedValues))
+		}
+	}
 	rec.save(t, j, *traceStressBaseDir, common.BytesToHash(lastRoot).Bytes(), arm.TrialEach)
 	if selection.endBlock > 0 && !selection.reachedEndBlock {
 		t.Fatalf("trace ended at block %d before requested end block %d", selection.lastBlock, selection.endBlock)
@@ -2360,6 +2467,12 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		verificationToExclude = time.Duration(proofVerifyTotalNanos)
 	}
 	summary := map[string]any{
+		"prune_work": func() any {
+			if hasPruneWork {
+				return workSource.PruneWorkStats()
+			}
+			return nil
+		}(),
 		"cold_mutations": func() any {
 			if counter, ok := hotBackend.(interface{ ColdMutationStats() (int64, int64, int64) }); ok {
 				writes, deletes, payloadIO := counter.ColdMutationStats()
@@ -2372,6 +2485,8 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		"elapsed_ms":                            float64(time.Since(started)) / float64(time.Millisecond),
 		"operations":                            totalCounts.total(),
 		"batches":                               totalBatches,
+		"disable_bucket_reuse":                  *traceStressDisableBucketReuse,
+		"disable_subtree_skipping":              *traceStressDisableSubtreeSkipping,
 		"prunes_done":                           prunesDone,
 		"archive_round_domains":                 archiveRoundDomains,
 		"archive_round_completed":               prunesDone / archiveRoundDomains,

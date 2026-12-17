@@ -62,6 +62,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	archivetrie "github.com/ethereum/go-ethereum/trie/archive"
 	"github.com/ethereum/go-ethereum/trie/archive/cuckoo"
+	"github.com/ethereum/go-ethereum/trie/archive/mpt/dmt"
 	"github.com/ethereum/go-ethereum/trie/archive/mpt/ecmh"
 	gethtrie "github.com/ethereum/go-ethereum/trie/archive/mpt/hx"
 	"github.com/ethereum/go-ethereum/trie/trienode"
@@ -136,6 +137,8 @@ const scheduleVersion = byte(3)
 // matches the paper's K = 2^k exactly and tunes K in 2x steps; the previous
 // nibble granularity (16^N domains) forced 16x steps.
 type Config struct {
+	// BucketScheme selects the commitment format. Empty defaults to ECMH.
+	BucketScheme   string
 	ShardDepthBits int
 
 	CuckooBuckets int
@@ -186,13 +189,17 @@ type Config struct {
 	ArchiveResidentEntries int
 
 	// BucketCapacity is the paper's M: maximum entries per archive bucket.
-	// Zero uses defaultBucketCapacity (100).
+	// Zero uses the scheme default (100 for ECMH, 128 for DMT).
 	BucketCapacity int
 
 	// FullBucketsBeforeSplit is the number of buckets allowed at one logical
 	// bit prefix before new archive entries are routed one bit deeper.
 	// Zero uses the replay default of two.
 	FullBucketsBeforeSplit int
+
+	// Independent V20 ablations. The zero values keep both optimizations.
+	DisableBucketReuse     bool
+	DisableSubtreeSkipping bool
 }
 
 // defaultNodeCacheBytes is the fallback node cache budget for the hash backend.
@@ -227,10 +234,11 @@ func defaultConfig() *Config {
 // archived domain buckets. Hot values live in the leaves; archived values live
 // in archive records keyed by domain.
 type Trie struct {
-	mu     sync.Mutex
-	db     archivetrie.KVStore
-	config Config
-	ndb    database.NodeDatabase
+	mu        sync.Mutex
+	db        archivetrie.KVStore
+	config    Config
+	pruneWork archivetrie.MPTPruneWork
+	ndb       database.NodeDatabase
 
 	// tdb is non-nil only for the path backend. It is the same object ndb points
 	// at, retained because the batch path needs its Update/Commit methods.
@@ -326,7 +334,7 @@ type Trie struct {
 	// A bucket is frozen once, before its first in-block redemption changes it.
 	// Later redemptions from the same bucket are covered by that original proof.
 	pendingAudits          []bucketAudit
-	auditedPaths           map[string]struct{}
+	auditedPaths           map[string]int
 	pendingProofBytes      int64
 	pendingNonmemberProbes int64
 	checkpoint             committedState
@@ -338,6 +346,7 @@ type bucketIOStats struct {
 }
 
 type bucketAudit struct {
+	dense      []denseProof
 	path       []byte
 	commitment ecmh.Commitment
 	metaHash   [32]byte
@@ -357,6 +366,7 @@ type committedState struct {
 // serialized into the tree; this handle holds uncommitted filter/commitment
 // changes and, while resident, the payload entries.
 type bucket struct {
+	dense *denseBucket
 	path  []byte // identifier: mount path + sequence discriminator
 	mount []byte // nibble path of the node carrying the stub
 	// Coverage: the common bit prefix of every entry key, MSB-first.
@@ -395,6 +405,9 @@ func New(root []byte, db archivetrie.KVStore, config *Config) (*Trie, error) {
 		}
 		if cfg.CuckooSlots <= 0 {
 			cfg.CuckooSlots = 4
+			if cfg.BucketScheme == SchemeDMT {
+				cfg.CuckooSlots = cuckoo.IndexedSlots
+			}
 		}
 		if cfg.Backend == "" {
 			cfg.Backend = BackendHash
@@ -427,6 +440,19 @@ func New(root []byte, db archivetrie.KVStore, config *Config) (*Trie, error) {
 	}
 	if cfg.BucketCapacity <= 0 {
 		cfg.BucketCapacity = defaultBucketCapacity
+		if cfg.BucketScheme == SchemeDMT {
+			cfg.BucketCapacity = dmt.Capacity
+		}
+	}
+	switch cfg.BucketScheme {
+	case "", SchemeECMH:
+		cfg.BucketScheme = SchemeECMH
+	case SchemeDMT:
+		if cfg.BucketCapacity > dmt.Capacity || cfg.CuckooBuckets != cuckoo.IndexedBuckets || cfg.CuckooSlots != cuckoo.IndexedSlots {
+			return nil, errors.New("mpt archive: DMT requires a 32x5 filter and capacity <=128")
+		}
+	default:
+		return nil, fmt.Errorf("mpt archive: unknown bucket scheme %q", cfg.BucketScheme)
 	}
 	if cfg.FullBucketsBeforeSplit <= 0 {
 		cfg.FullBucketsBeforeSplit = 2
@@ -479,6 +505,9 @@ func scheduleKey() []byte { return schedulePrefix }
 func (t *Trie) encodeSchedule() []byte {
 	data := make([]byte, 22)
 	data[0] = scheduleVersion
+	if t.config.BucketScheme == SchemeDMT {
+		data[0] = denseScheduleVersion
+	}
 	data[1] = t.baseBit & 1
 	binary.BigEndian.PutUint32(data[2:6], uint32(t.pruneDomainIdx))
 	binary.BigEndian.PutUint64(data[6:14], t.bucketSeq)
@@ -499,8 +528,11 @@ func (t *Trie) loadSchedule() error {
 	if len(data) == 0 {
 		return nil
 	}
+	if (data[0] == denseScheduleVersion) != (t.config.BucketScheme == SchemeDMT) {
+		return errors.New("mpt archive: bucket scheme mismatch with stored schedule")
+	}
 	switch {
-	case len(data) == 22 && data[0] == 3:
+	case len(data) == 22 && (data[0] == scheduleVersion || data[0] == denseScheduleVersion):
 		t.bucketSeq = binary.BigEndian.Uint64(data[6:14])
 		t.archiveBytes = int64(binary.BigEndian.Uint64(data[14:22]))
 	case len(data) == 14 && data[0] == 2:
@@ -884,6 +916,16 @@ func (t *Trie) bucketForStubLocked(mountPath []byte, st *gethtrie.Stub) (*bucket
 	if err != nil {
 		return nil, err
 	}
+	if t.config.BucketScheme == SchemeDMT {
+		b, err := openDenseBucket(st, data)
+		if err != nil {
+			return nil, err
+		}
+		b.mount = bytes.Clone(mountPath)
+		t.buckets[string(st.Path)] = b
+		archivetrie.RecordMPTStubMetaFetch(int64(len(data)))
+		return b, nil
+	}
 	prefixBuf, prefixBits, filterBytes, commitment, count, err := decodeStubMeta(data)
 	if err != nil {
 		return nil, err
@@ -919,6 +961,14 @@ func (t *Trie) bucketForStubLocked(mountPath []byte, st *gethtrie.Stub) (*bucket
 // rendered record is cached on the bucket so the commit loop stages exactly
 // the bytes the anchor commits to.
 func (b *bucket) stub() *gethtrie.Stub {
+	if b.dense != nil {
+		st, record, err := b.dense.full.Stub(b.path, b.prefixBits, b.prefixBuf[:(int(b.prefixBits)+7)/8])
+		if err != nil {
+			panic("mpt archive: noncanonical internal DMT prefix")
+		}
+		b.metaHash, b.metaBytes = st.ContentHash, record
+		return st
+	}
 	filterBytes := b.filter.Encode()
 	pbytes := (int(b.prefixBits) + 7) / 8
 	rec := make([]byte, 0, 1+2+pbytes+4+len(filterBytes)+33+4)
@@ -1065,6 +1115,9 @@ func (t *Trie) evictArchivesLocked(protectMRU bool) {
 		b.elem = nil
 		t.residentEntries -= b.count
 		b.entries = nil
+		if b.dense != nil {
+			b.dense.archive = nil
+		}
 		if t.opTraceEnabled() {
 			opTrace.evictions.Add(1)
 		}
@@ -1091,11 +1144,14 @@ func (t *Trie) loadBucketLocked(b *bucket) error {
 	b.entries = make(map[string][]byte)
 	if len(data) != 0 {
 		if err := t.decodeBucket(data, b); err != nil {
+			b.entries = nil
 			return err
 		}
 	}
 	if len(b.entries) != b.count {
-		return fmt.Errorf("mpt archive: bucket %x payload holds %d entries, stub says %d", b.path, len(b.entries), b.count)
+		got := len(b.entries)
+		b.entries = nil
+		return fmt.Errorf("mpt archive: bucket %x payload holds %d entries, stub says %d", b.path, got, b.count)
 	}
 	opTraceAdd(&opTrace.loadNanos, loadStart)
 	if !loadStart.IsZero() {
@@ -1112,13 +1168,18 @@ func (t *Trie) loadBucketLocked(b *bucket) error {
 // they live in the stub side record (paper: the root covers the commitment
 // through the in-blob content anchor).
 func (t *Trie) decodeBucket(data []byte, b *bucket) error {
-	if len(data) < 9 || len(data) > maxRecordSize || !bytes.Equal(data[:4], archiveMagic[:]) || data[4] != recordVersion {
+	version := recordVersion
+	if b.dense != nil {
+		version = densePayloadVersion
+	}
+	if len(data) < 9 || len(data) > maxRecordSize || !bytes.Equal(data[:4], archiveMagic[:]) || data[4] != version {
 		return errors.New("mpt archive: invalid bucket record")
 	}
 	count := int(binary.BigEndian.Uint32(data[5:9]))
 	if count != b.count {
 		return fmt.Errorf("mpt archive: bucket %x payload count %d, stub says %d", b.path, count, b.count)
 	}
+	var ordered []dmt.Entry
 	offset := 9
 	for i := 0; i < count; i++ {
 		if offset+8 > len(data) {
@@ -1135,9 +1196,22 @@ func (t *Trie) decodeBucket(data []byte, b *bucket) error {
 		value := bytes.Clone(data[offset : offset+valLen])
 		offset += valLen
 		b.entries[string(key)] = value
+		if b.dense != nil {
+			if len(key) != 32 || !keyHasBitPrefix(key, &b.prefixBuf, b.prefixBits) {
+				return dmt.ErrMetadata
+			}
+			ordered = append(ordered, dmt.Entry{Key: dmt.Key(key), Value: value})
+		}
 	}
 	if offset != len(data) {
 		return errors.New("mpt archive: trailing bucket bytes")
+	}
+	if b.dense != nil {
+		a, err := dmt.Restore(&b.dense.full, ordered)
+		if err != nil {
+			return err
+		}
+		b.dense.archive = a
 	}
 	return nil
 }
@@ -1155,18 +1229,25 @@ func bucketRecordSize(entries map[string][]byte) int64 {
 }
 
 func (t *Trie) encodeBucket(b *bucket) []byte {
-	keys := make([]string, 0, len(b.entries))
-	for key := range b.entries {
-		keys = append(keys, key)
+	var keys []string
+	version := recordVersion
+	if b.dense != nil {
+		keys = b.dense.archive.Keys()
+		version = densePayloadVersion
+	} else {
+		keys = make([]string, 0, len(b.entries))
+		for key := range b.entries {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
 	}
-	sort.Strings(keys)
 	size := 9
 	for _, key := range keys {
 		size += 8 + len(key) + len(b.entries[key])
 	}
 	data := make([]byte, size)
 	copy(data[:4], archiveMagic[:])
-	data[4] = recordVersion
+	data[4] = version
 	binary.BigEndian.PutUint32(data[5:9], uint32(len(keys)))
 	offset := 9
 	for _, key := range keys {
@@ -1205,8 +1286,15 @@ func (t *Trie) createBucketLocked(logicalPath []byte, entries []gethtrie.Extract
 	if logicalPathBits(logicalPath) < 0 {
 		return 0, fmt.Errorf("mpt archive: invalid logical bucket path %x", logicalPath)
 	}
-	filter := cuckoo.New(t.config.CuckooBuckets, t.config.CuckooSlots)
-	items := make([][]byte, 0, len(entries))
+	var dense *denseBucket
+	var filter *cuckoo.Filter
+	var items [][]byte
+	if t.config.BucketScheme == SchemeDMT {
+		dense = &denseBucket{full: dmt.New(), archive: new(dmt.Archive)}
+	} else {
+		filter = cuckoo.New(t.config.CuckooBuckets, t.config.CuckooSlots)
+		items = make([][]byte, 0, len(entries))
+	}
 	payload := make(map[string][]byte, len(entries))
 	consumed := 0
 	for _, e := range entries {
@@ -1218,7 +1306,10 @@ func (t *Trie) createBucketLocked(logicalPath []byte, entries []gethtrie.Extract
 			// commitment replace the earlier value exactly once.
 			break
 		}
-		if err := filter.Insert(e.Key); err != nil {
+		if err := insertFingerprint(dense, filter, e); err != nil {
+			if !errors.Is(err, cuckoo.ErrFull) {
+				return 0, err
+			}
 			if consumed == 0 {
 				// An empty filter always accepts the first insert; refusing
 				// one is real corruption, not saturation.
@@ -1227,7 +1318,9 @@ func (t *Trie) createBucketLocked(logicalPath []byte, entries []gethtrie.Extract
 			break
 		}
 		payload[string(e.Key)] = bytes.Clone(e.Value)
-		items = append(items, bucketItem(e.Key, e.Value))
+		if dense == nil {
+			items = append(items, bucketItem(e.Key, e.Value))
+		}
 		consumed++
 	}
 	// Insert preserves every accepted fingerprint on saturation.
@@ -1243,10 +1336,13 @@ func (t *Trie) createBucketLocked(logicalPath []byte, entries []gethtrie.Extract
 		prefixBits:   prefixBits,
 		entries:      payload,
 		filter:       filter,
-		commitment:   ecmh.CreateParallel(items, 4),
+		dense:        dense,
 		count:        consumed,
 		dirty:        true,
 		payloadBytes: bucketRecordSize(payload),
+	}
+	if dense == nil {
+		b.commitment = ecmh.CreateParallel(items, 4)
 	}
 	mp, err := t.hot.MountStub(logicalPathMount(logicalPath), b.stub())
 	if err != nil {
@@ -1293,27 +1389,38 @@ func (t *Trie) bucketAppendLocked(b *bucket, entries []gethtrie.ExtractedEntry) 
 			// filter already holds the fingerprint: re-inserting it would
 			// burn a slot on a duplicate. Count and residency are
 			// unchanged: the entry was already here.
-			b.commitment = ecmh.Delete(b.commitment, bucketItem(e.Key, old))
-			b.commitment = ecmh.BlindAppend(b.commitment, bucketItem(e.Key, e.Value))
+			if b.dense != nil {
+				if err := b.dense.archive.Rewrite(&b.dense.full, dmt.Entry{Key: dmt.Key(e.Key), Value: e.Value}); err != nil {
+					return consumed, err
+				}
+			} else {
+				b.commitment = ecmh.Delete(b.commitment, bucketItem(e.Key, old))
+				b.commitment = ecmh.BlindAppend(b.commitment, bucketItem(e.Key, e.Value))
+			}
 			b.entries[string(e.Key)] = bytes.Clone(e.Value)
 			added += int64(len(e.Value) - len(old))
 			consumed++
 			continue
 		}
-		if err := b.filter.Insert(e.Key); err != nil {
+		if err := insertFingerprint(b.dense, b.filter, e); err != nil {
+			if !errors.Is(err, cuckoo.ErrFull) {
+				return consumed, err
+			}
 			saturated = true
 			break
 		}
 		b.entries[string(e.Key)] = bytes.Clone(e.Value)
-		item := bucketItem(e.Key, e.Value)
-		if singleItem == nil {
-			singleItem = item
-		} else {
-			if newItems == nil {
-				newItems = make([][]byte, 0, len(entries))
-				newItems = append(newItems, singleItem)
+		if b.dense == nil {
+			item := bucketItem(e.Key, e.Value)
+			if singleItem == nil {
+				singleItem = item
+			} else {
+				if newItems == nil {
+					newItems = make([][]byte, 0, len(entries))
+					newItems = append(newItems, singleItem)
+				}
+				newItems = append(newItems, item)
 			}
-			newItems = append(newItems, item)
 		}
 		added += int64(8 + len(e.Key) + len(e.Value))
 		consumed++
@@ -1345,6 +1452,8 @@ func (t *Trie) bucketAppendLocked(b *bucket, entries []gethtrie.ExtractedEntry) 
 	if err := t.hot.ReplaceStub(b.mount, b.path, b.stub()); err != nil {
 		return consumed, err
 	}
+	// A top-up changes the mounted hash even if it creates no new bucket.
+	t.markDirtyLocked()
 	b.stubPending = false
 	if saturated {
 		return consumed, errBucketSaturated
@@ -1352,14 +1461,21 @@ func (t *Trie) bucketAppendLocked(b *bucket, entries []gethtrie.ExtractedEntry) 
 	return consumed, nil
 }
 
-// bucketDeleteLocked removes one entry (paper BlindDelete): the commitment
-// updates by point subtraction over k‖SHA-256(v), and the filter drops the
-// fingerprint. A nonempty bucket's stub is refreshed before the next root
+// bucketDeleteLocked updates the commitment and filter, returning the size
+// of a DMT removal witness when applicable. A nonempty bucket's stub is refreshed before the next root
 // observation or commit. A bucket reaching Count zero is destroyed immediately
 // in the working tree; its payload record is deleted at the next commit.
-func (t *Trie) bucketDeleteLocked(b *bucket, key, value []byte) error {
-	b.filter.Delete(key)
-	b.commitment = ecmh.Delete(b.commitment, bucketItem(key, value))
+func (t *Trie) bucketDeleteLocked(b *bucket, key, value []byte) (int64, error) {
+	var proofBytes int64
+	if b.dense != nil {
+		var err error
+		if proofBytes, err = t.removeDense(b, key, value); err != nil {
+			return 0, err
+		}
+	} else {
+		b.filter.Delete(key)
+		b.commitment = ecmh.Delete(b.commitment, bucketItem(key, value))
+	}
 	delete(b.entries, string(key))
 	b.count--
 	t.archiveBytes -= int64(8 + len(key) + len(value))
@@ -1373,7 +1489,7 @@ func (t *Trie) bucketDeleteLocked(b *bucket, key, value []byte) error {
 		t.archiveBytes -= 9 // record header
 		b.payloadBytes = 0
 		if err := t.hot.ReplaceStub(b.mount, b.path, nil); err != nil {
-			return err
+			return 0, err
 		}
 		b.stubPending = false
 		b.payloadGone = true
@@ -1382,10 +1498,10 @@ func (t *Trie) bucketDeleteLocked(b *bucket, key, value []byte) error {
 			t.archiveLRU.Remove(b.elem)
 			b.elem = nil
 		}
-		return nil
+		return proofBytes, nil
 	}
 	b.stubPending = true
-	return nil
+	return proofBytes, nil
 }
 
 // bucketLogicalPath is the immutable bit prefix in the bucket identifier.
@@ -1442,11 +1558,22 @@ func (t *Trie) bucketsForKeyLocked(key []byte) ([]*bucket, error) {
 	return candidates, nil
 }
 
+// canAppendToBucket applies the same reuse policy to placement and lookahead.
+// Keep old buckets visible to prefix routing even when they cannot be filled.
+// A full-key prefix can only replace that exact key, never add a new one.
+func (t *Trie) canAppendToBucket(b *bucket, firstNew uint64, key []byte) bool {
+	return !t.config.DisableBucketReuse || bucketSeqOf(b.path) >= firstNew ||
+		logicalPathBits(bucketLogicalPath(b.path)) == len(key)*8
+}
+
 // firstAppendableBucketLocked is used only for conservative lookahead. A
 // cuckoo insertion may still reject this bucket, in which case grouping
 // stops and the normal per-entry fallback handles the remainder.
-func (t *Trie) firstAppendableBucketLocked(key []byte, candidates []*bucket) (*bucket, error) {
+func (t *Trie) firstAppendableBucketLocked(key []byte, candidates []*bucket, firstNew uint64) (*bucket, error) {
 	for _, b := range candidates {
+		if !t.canAppendToBucket(b, firstNew, key) {
+			continue
+		}
 		if b.count < t.config.BucketCapacity && b.count < t.cuckooSoftCap() {
 			return b, nil
 		}
@@ -1499,6 +1626,9 @@ func (t *Trie) mountEntriesLocked(domainPrefix []byte, entries []gethtrie.Extrac
 	sort.SliceStable(ordered, func(i, j int) bool {
 		return bytes.Compare(ordered[i].Key, ordered[j].Key) < 0
 	})
+	// One mount call packs one extracted shard. New buckets of this batch
+	// remain eligible for grouping even with cross-prune reuse disabled.
+	firstNew := t.bucketSeq
 	initialDepth := (t.config.ShardDepthBits + 3) / 4
 	for i := 0; i < len(ordered); {
 		entry := ordered[i]
@@ -1513,6 +1643,9 @@ func (t *Trie) mountEntriesLocked(domainPrefix []byte, entries []gethtrie.Extrac
 		}
 		appended := false
 		for _, b := range candidates {
+			if !t.canAppendToBucket(b, firstNew, key) {
+				continue
+			}
 			room := min(t.config.BucketCapacity-b.count, t.cuckooSoftCap()-b.count)
 			if room <= 0 {
 				// A full-depth bucket can still replace an existing key.
@@ -1541,7 +1674,7 @@ func (t *Trie) mountEntriesLocked(domainPrefix []byte, entries []gethtrie.Extrac
 				if err != nil {
 					return err
 				}
-				first, err := t.firstAppendableBucketLocked(next, nextCandidates)
+				first, err := t.firstAppendableBucketLocked(next, nextCandidates, firstNew)
 				if err != nil {
 					return err
 				}
@@ -1550,11 +1683,15 @@ func (t *Trie) mountEntriesLocked(domainPrefix []byte, entries []gethtrie.Extrac
 				}
 				n++
 			}
+			beforeCount := b.count
 			consumed, err := t.bucketAppendLocked(b, ordered[i:i+n])
 			if err != nil && !errors.Is(err, errBucketSaturated) {
 				return err
 			}
 			if consumed > 0 {
+				if bucketSeqOf(b.path) < firstNew {
+					t.pruneWork.ReusedEntries += int64(b.count - beforeCount)
+				}
 				i += consumed
 				appended = true
 				break
@@ -1578,7 +1715,7 @@ func (t *Trie) mountEntriesLocked(domainPrefix []byte, entries []gethtrie.Extrac
 			if err != nil {
 				return err
 			}
-			first, err := t.firstAppendableBucketLocked(next, nextCandidates)
+			first, err := t.firstAppendableBucketLocked(next, nextCandidates, firstNew)
 			if err != nil {
 				return err
 			}
@@ -1598,6 +1735,7 @@ func (t *Trie) mountEntriesLocked(domainPrefix []byte, entries []gethtrie.Extrac
 		if consumed < 1 {
 			return fmt.Errorf("mpt archive: new bucket consumed no entries at %x", newPath)
 		}
+		t.pruneWork.CreatedBuckets++
 		i += consumed
 	}
 	return nil
@@ -1606,6 +1744,9 @@ func (t *Trie) mountEntriesLocked(domainPrefix []byte, entries []gethtrie.Extrac
 // archiveProbeLocked times the probe when the op-trace gate is open; the
 // wrapper keeps the gated-off path to one field check with no defer.
 func (t *Trie) archiveProbeLocked(key []byte, auditMiss bool) (*bucket, []*bucket, []byte, bool, error) {
+	if t.config.BucketScheme == SchemeDMT && len(key) != 32 {
+		return nil, nil, nil, false, errDenseKey
+	}
 	if !t.opTraceEnabled() {
 		return t.archiveProbeInnerLocked(key, auditMiss)
 	}
@@ -1660,14 +1801,19 @@ func (t *Trie) archiveProbeInnerLocked(key []byte, auditMiss bool) (*bucket, []*
 		if b.prefixBits > 0 && !keyHasBitPrefix(key, &b.prefixBuf, b.prefixBits) {
 			return false // coverage excludes the key: skip the filter lookup
 		}
-		if b.filter != nil {
+		if b.filter != nil || b.dense != nil {
 			// E2 v6 exact histogram: time every cuckoo filter probe (the
 			// membership check for this archive bucket on the route). Two
 			// time syscalls inside the tree lock — accepted deliberately;
 			// the probe itself measured ~0.2µs so the overhead is invisible
 			// at window granularity.
 			filterStart := time.Now()
-			filterHit := b.filter.Lookup(key)
+			var filterHit bool
+			if b.dense != nil {
+				filterHit = len(b.dense.full.Candidates(dmt.Key(key))) != 0
+			} else {
+				filterHit = b.filter.Lookup(key)
+			}
 			filterDur := time.Since(filterStart)
 			if !t.mutationProbe {
 				archivetrie.RecordMPTFilterProbeLatency(int64(filterDur))
@@ -1700,13 +1846,25 @@ func (t *Trie) archiveProbeInnerLocked(key []byte, auditMiss bool) (*bucket, []*
 			return nil, nil, nil, false, err
 		}
 		if _, ok := b.entries[string(key)]; ok {
+			if b.dense != nil && !auditMiss {
+				if err := t.checkDenseLookup(b, key, dmt.Member, false); err != nil {
+					return nil, nil, nil, false, err
+				}
+			}
 			hits = append(hits, b)
 			continue
 		}
 		// A negative lookup in a candidate payload also depends on that bucket.
 		// Keep the first snapshot per block, including mixed misses and hits.
+		if b.dense != nil {
+			if err := t.checkDenseLookup(b, key, dmt.Absent, auditMiss && t.config.VerifyAtCommit); err != nil {
+				return nil, nil, nil, false, err
+			}
+		}
 		if auditMiss && t.config.VerifyAtCommit {
-			t.captureBucketAuditLocked(b)
+			if b.dense == nil {
+				t.captureBucketAuditLocked(b)
+			}
 			t.pendingNonmemberProbes++
 		}
 		// The filter claimed the key but the payload denies it: a genuine
@@ -1792,9 +1950,9 @@ func (t *Trie) captureBucketAuditLocked(b *bucket) {
 		return
 	}
 	if t.auditedPaths == nil {
-		t.auditedPaths = make(map[string]struct{})
+		t.auditedPaths = make(map[string]int)
 	}
-	t.auditedPaths[path] = struct{}{}
+	t.auditedPaths[path] = len(t.pendingAudits)
 	audit := bucketAudit{
 		path: bytes.Clone(b.path), commitment: b.commitment,
 		metaHash: b.metaHash, metaBytes: bytes.Clone(b.metaBytes),
@@ -1817,8 +1975,8 @@ func (t *Trie) PendingNonmemberProbes() int64 {
 }
 
 // PendingProofStats returns this block's distinct audited bucket count and
-// aggregate proof bytes. Repeated Get calls against the same original bucket
-// contribute to the redemption count, but add no duplicate proof bytes.
+// aggregate proof bytes. Metadata is shared per bucket. DMT retains every
+// ordered witness, whereas ECMH shares the original full payload.
 func (t *Trie) PendingProofStats() (buckets, proofBytes int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1840,6 +1998,9 @@ func validateBucketAudit(audit bucketAudit) error {
 }
 
 func verifyBucketAudit(audit bucketAudit, itemWorkers int) error {
+	if audit.dense != nil {
+		return verifyDenseAudit(audit)
+	}
 	if err := validateBucketAudit(audit); err != nil {
 		return err
 	}
@@ -1859,12 +2020,12 @@ func (t *Trie) auditPendingLocked() error {
 	}
 	started := time.Now()
 	errorsByBucket := make([]error, len(t.pendingAudits))
-	if len(t.pendingAudits) >= t.config.VerifyBucketWorkers {
+	if t.config.BucketScheme == SchemeDMT || len(t.pendingAudits) >= t.config.VerifyBucketWorkers {
 		// At full bucket-worker occupancy the old two-level schedule uses
 		// the same CPU budget with less task-queue overhead.
 		jobs := make(chan int)
 		var wg sync.WaitGroup
-		for i := 0; i < t.config.VerifyBucketWorkers; i++ {
+		for i := 0; i < min(len(t.pendingAudits), t.config.VerifyBucketWorkers); i++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -1915,6 +2076,9 @@ func (t *Trie) SetActivateArchivedKeyOnRead(enabled bool) {
 
 // Get returns a value from the hot tree or from an archived domain bucket.
 func (t *Trie) Get(key []byte) ([]byte, error) {
+	if t.config.BucketScheme == SchemeDMT && len(key) != 32 {
+		return nil, errDenseKey
+	}
 	lockStart := t.opTraceStart()
 	t.mu.Lock()
 	opTraceAdd(&opTrace.lockNanos, lockStart)
@@ -1959,7 +2123,9 @@ func (t *Trie) Get(key []byte) ([]byte, error) {
 		// One original full-bucket proof covers further redemptions from that
 		// bucket during this block; the commit audits all distinct snapshots.
 		proofBytes := int64(len(b.metaBytes)) + b.payloadBytes
-		if t.config.VerifyAtCommit {
+		if b.dense != nil {
+			proofBytes = 0
+		} else if t.config.VerifyAtCommit {
 			for _, hb := range hits {
 				t.captureBucketAuditLocked(hb)
 			}
@@ -1983,7 +2149,8 @@ func (t *Trie) Get(key []byte) ([]byte, error) {
 		// survives per bucket and no stale copy is left behind.
 		for _, hb := range hits {
 			removeStart := t.opTraceStart()
-			err := t.bucketDeleteLocked(hb, key, hb.entries[string(key)])
+			size, err := t.bucketDeleteLocked(hb, key, hb.entries[string(key)])
+			proofBytes += size
 			opTraceAdd(&opTrace.removeNanos, removeStart)
 			if !removeStart.IsZero() {
 				opTrace.removes.Add(1)
@@ -2021,6 +2188,9 @@ func (t *Trie) Get(key []byte) ([]byte, error) {
 // commitment is the payload's keccak, matching how the parent driver classifies
 // hot versus cold accesses.
 func (t *Trie) GetValueRef(key []byte) ([]byte, bool, error) {
+	if t.config.BucketScheme == SchemeDMT && len(key) != 32 {
+		return nil, false, errDenseKey
+	}
 	lockStart := t.opTraceStart()
 	t.mu.Lock()
 	opTraceAdd(&opTrace.lockNanos, lockStart)
@@ -2075,9 +2245,9 @@ func (t *Trie) retireArchivedKeyLocked(key []byte, deleting bool) error {
 		if err := t.loadBucketLocked(b); err != nil {
 			return err
 		}
-		if t.config.VerifyAtCommit {
+		if b.dense == nil && t.config.VerifyAtCommit {
 			t.captureBucketAuditLocked(b)
-		} else if ecmhVerifyGate {
+		} else if b.dense == nil && ecmhVerifyGate {
 			if err := t.verifyBucketLocked(b); err != nil {
 				return err
 			}
@@ -2086,7 +2256,7 @@ func (t *Trie) retireArchivedKeyLocked(key []byte, deleting bool) error {
 		if !exists {
 			return fmt.Errorf("mpt archive: probed key disappeared from bucket %x", b.path)
 		}
-		if err := t.bucketDeleteLocked(b, key, value); err != nil {
+		if _, err := t.bucketDeleteLocked(b, key, value); err != nil {
 			return err
 		}
 	}
@@ -2127,6 +2297,9 @@ func (t *Trie) ColdMutationStats() (writes, deletes, payloadIONanos int64) {
 // An overwrite retires archived copies even if the caller did not read first.
 // Repeated writes may reuse a bounded proof of absence within one prune boundary.
 func (t *Trie) Put(key, value []byte) error {
+	if t.config.BucketScheme == SchemeDMT && len(key) != 32 {
+		return errDenseKey
+	}
 	lockStart := t.opTraceStart()
 	t.mu.Lock()
 	opTraceAdd(&opTrace.lockNanos, lockStart)
@@ -2160,6 +2333,9 @@ func (t *Trie) PutBatch(entries []KeyValue) error {
 
 // Delete removes the hot value and every authenticated archived copy.
 func (t *Trie) Delete(key []byte) error {
+	if t.config.BucketScheme == SchemeDMT && len(key) != 32 {
+		return errDenseKey
+	}
 	lockStart := t.opTraceStart()
 	t.mu.Lock()
 	opTraceAdd(&opTrace.lockNanos, lockStart)
@@ -2189,6 +2365,13 @@ func (t *Trie) DeleteBatch(keys [][]byte) error {
 		}
 	}
 	return nil
+}
+
+// PruneWorkStats returns per-instance counters independent of other replays.
+func (t *Trie) PruneWorkStats() archivetrie.MPTPruneWork {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.pruneWork
 }
 
 // PruneNextShard archives the expiring leaves of the next round-robin domain.
@@ -2289,6 +2472,7 @@ func (t *Trie) pruneNextDomainLocked() error {
 	// 2^(4-r) domains, and CanSkip aggregation stays at nibble granularity
 	// (coarser at the boundary layer, never incorrect).
 	prefix := t.domainPrefixNibbles(id)
+	t.hot.SetSubtreeSkipping(!t.config.DisableSubtreeSkipping)
 	resolveBefore := t.hot.ResolvedNodes()
 	extractStart := time.Now()
 	inDomain := func(key []byte) bool {
@@ -2306,6 +2490,9 @@ func (t *Trie) pruneNextDomainLocked() error {
 		return err
 	}
 	pruneResolved := t.hot.ResolvedNodes() - resolveBefore
+	visited, skipped := t.hot.LastExtractionWork()
+	t.pruneWork.VisitedNodes += visited
+	t.pruneWork.SkippedSubtrees += skipped
 	if len(extracted) == 0 {
 		archivetrie.SetMPTPruneDiagnostics(0, pruneResolved, extractDur.Nanoseconds(), 0)
 		t.startPrunePrefetchLocked((id + 1) % t.domainCount())

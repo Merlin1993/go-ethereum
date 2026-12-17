@@ -92,6 +92,10 @@ func (h mptHotLayer) ColdMutationStats() (writes, deletes, payloadIONanos int64)
 	return h.trie.ColdMutationStats()
 }
 
+func (h mptHotLayer) PruneWorkStats() archive.MPTPruneWork {
+	return h.trie.PruneWorkStats()
+}
+
 func (h mptHotLayer) WorkingTrieOpenStats() (count, nanos int64) {
 	return h.trie.WorkingTrieOpenStats()
 }
@@ -102,6 +106,7 @@ func init() {
 	// a forwarder missing here shows up as a build error, not zeroed columns.
 	var _ interface {
 		BucketOccupancy() ([]int64, int64)
+		PruneWorkStats() archive.MPTPruneWork
 	} = mptHotLayer{}
 	archive.TraceMPTBucketCapacity = mpt.DefaultBucketCapacity
 	archive.TraceHotTrieNew = func(spec archive.TraceHotTrieSpec) (archive.TraceHotTrie, error) {
@@ -112,7 +117,10 @@ func init() {
 			ShardDepthBits:            spec.ShardDepthBits,
 			CuckooBuckets:             spec.CuckooBuckets,
 			CuckooSlots:               spec.CuckooSlots,
+			BucketScheme:              spec.BucketScheme,
 			FullBucketsBeforeSplit:    spec.FullBucketsBeforeSplit,
+			DisableBucketReuse:        spec.DisableBucketReuse,
+			DisableSubtreeSkipping:    spec.DisableSubtreeSkipping,
 			ActivateArchivedKeyOnRead: spec.ActivateArchivedKeyOnRead,
 			Backend:                   spec.Backend,
 			CleanCacheBytes:           spec.CleanCacheBytes,

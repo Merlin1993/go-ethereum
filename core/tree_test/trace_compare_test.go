@@ -866,7 +866,7 @@ func TestTrieTraceCompare(t *testing.T) {
 	}
 	rec.verify(t, scan)
 	flushWindow := func(batchNumber int64) {
-		manual := doCompact(window.lastBlock)
+		manual := *traceCompareCompactPerWindow && doCompact(window.lastBlock)
 		measured := window.operations + window.root + window.dbWrite
 		opsPerSec := float64(window.counts.total()) / measured.Seconds()
 		var mem runtime.MemStats
@@ -877,19 +877,11 @@ func TestTrieTraceCompare(t *testing.T) {
 				rss = info.RSS
 			}
 		}
-		// Same-protocol storage measurement as the AMT arm (user ruling
-		// 2026-10-12): compact at the window boundary before scanning the
-		// directory, so State_Bytes reflects live data only. Runs between
-		// business batches; never counted in any timing column.
-		beforeCompact, err := replayMeasureDir(stateDir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var compactDuration time.Duration
 		if *traceCompareCompactPerWindow {
 			if err := trieDB.CommitAll(lastRoot); err != nil {
 				t.Fatalf("durable flush: %v", err)
 			}
+			var err error
 			if engine == "mpt" {
 				mpt, err = trie.New(trie.TrieID(lastRoot), trieDB)
 			} else {
@@ -898,15 +890,25 @@ func TestTrieTraceCompare(t *testing.T) {
 			if err != nil {
 				t.Fatalf("per-window trie reload: %v", err)
 			}
-			if manual {
-				compactStart := time.Now()
-				if err := ldb.Compact(nil, nil); err != nil {
-					t.Fatal(err)
-				}
-				compactDuration = time.Since(compactStart)
+		}
+		// Match AMT: include the flushed pathdb data in both directory sizes.
+		beforeCompact, err := replayMeasureDir(stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		diskSize := beforeCompact.FileBytes
+		var compactDuration time.Duration
+		if manual {
+			compactStart := time.Now()
+			if err := ldb.Compact(nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			compactDuration = time.Since(compactStart)
+			diskSize, err = GetDirSize(stateDir)
+			if err != nil {
+				t.Fatal(err)
 			}
 		}
-		diskSize, _ := GetDirSize(stateDir)
 		diffs, buffered, _ := trieDB.Size()
 		if *traceCompareCompactPerWindow && (diffs != 0 || buffered != 0) {
 			t.Fatalf("per-window durable flush left pathdb bytes: diff=%v buffer=%v", diffs, buffered)
