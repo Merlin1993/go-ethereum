@@ -110,6 +110,11 @@ type traceStressReader struct {
 	current   string
 }
 
+type traceStressOpReader interface {
+	Read() (traceStressOp, error)
+	Close() error
+}
+
 func newTraceStressReader(inputDir string, startFile, fileLimit int) (*traceStressReader, error) {
 	files, err := filepath.Glob(filepath.Join(inputDir, "state_access_trace_*.csv.gz"))
 	if err != nil {
@@ -401,6 +406,19 @@ func sumInt64(values []int64) int64 {
 
 // blockDistributionColumns reports exact window statistics. Each source
 // block contributes once to the all-block population, including empty ones.
+// Read resurrection and blind cold mutations both require authenticated original
+// bucket contents. Reject both missing proofs and unaccounted proof sources.
+func validateMPTBlockProofCoverage(redemptions, coldMutations, buckets int64) error {
+	return validateMPTBlockProofSources(redemptions, coldMutations, 0, buckets)
+}
+
+func validateMPTBlockProofSources(redemptions, coldMutations, nonmembers, buckets int64) error {
+	if redemptions < 0 || coldMutations < 0 || nonmembers < 0 || buckets < 0 || ((redemptions+coldMutations+nonmembers == 0) != (buckets == 0)) {
+		return fmt.Errorf("cold-access/proof mismatch: %d read redemptions, %d cold writes/deletes, %d negative probes, %d buckets", redemptions, coldMutations, nonmembers, buckets)
+	}
+	return nil
+}
+
 func blockDistributionColumns(allCounts, allBytes, positiveCounts, positiveBytes []int64, uniqueBuckets int64) []string {
 	ac := sortedInt64Copy(allCounts)
 	ab := sortedInt64Copy(allBytes)
@@ -665,6 +683,7 @@ func (s *traceStressAccessStats) merge(other traceStressAccessStats) {
 
 type traceStressSelection struct {
 	startBlock      uint64
+	forceStartBlock bool
 	endBlock        uint64
 	blockCount      uint64
 	started         bool
@@ -676,7 +695,7 @@ type traceStressSelection struct {
 	reachedEndBlock bool
 }
 
-func (s *traceStressSelection) collect(reader *traceStressReader, limit int, remaining int64) ([]traceStressOp, bool, error) {
+func (s *traceStressSelection) collect(reader traceStressOpReader, limit int, remaining int64) ([]traceStressOp, bool, error) {
 	ops := make([]traceStressOp, 0, limit)
 	if remaining > 0 && int64(limit) > remaining {
 		limit = int(remaining)
@@ -719,7 +738,7 @@ func (s *traceStressSelection) collect(reader *traceStressReader, limit int, rem
 // collectBlock returns exactly one source block. A pending record is retained
 // across calls, and gaps in the trace produce empty blocks so block-based
 // pruning and commits still advance once for every real block number.
-func (s *traceStressSelection) collectBlock(reader *traceStressReader) (uint64, []traceStressOp, bool, error) {
+func (s *traceStressSelection) collectBlock(reader traceStressOpReader) (uint64, []traceStressOp, bool, error) {
 	if !s.started {
 		for {
 			op, err := reader.Read()
@@ -735,7 +754,7 @@ func (s *traceStressSelection) collectBlock(reader *traceStressReader) (uint64, 
 			}
 			s.started = true
 			s.firstBlock = op.block
-			if s.startBlock > 0 {
+			if s.forceStartBlock || s.startBlock > 0 {
 				s.firstBlock = s.startBlock
 			}
 			s.nextBlock = s.firstBlock
@@ -840,6 +859,23 @@ func TestTraceStressCollectBlock(t *testing.T) {
 	}
 	if !selection.reachedEndBlock {
 		t.Fatal("end block was not reached")
+	}
+
+	reader, err = newTraceStressReader(dir, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	selection = traceStressSelection{startBlock: 0, forceStartBlock: true, endBlock: 1}
+	for _, want := range []struct {
+		block uint64
+		count int
+		end   bool
+	}{{0, 0, false}, {1, 1, true}} {
+		block, ops, end, err := selection.collectBlock(reader)
+		if err != nil || block != want.block || len(ops) != want.count || end != want.end {
+			t.Fatalf("forced block=%d ops=%d end=%t err=%v; want %+v", block, len(ops), end, err, want)
+		}
 	}
 }
 
@@ -1076,7 +1112,7 @@ func TestTraceStressAccessClassifier(t *testing.T) {
 
 // TestArchiveStemTraceStress replays ordered mainnet access rows directly
 // against the configured archive trie (AMT by default, or StemTrie when
-// traceStressStemMode is enabled). CSV/gzip parsing is outside the measured
+// traceStressStemMode is enabled). Input parsing is outside the measured
 // operation path.
 func TestArchiveStemTraceStress(t *testing.T) {
 	if *traceStressInputDir == "" {
@@ -1164,12 +1200,16 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		}
 	}
 
-	reader, err := newTraceStressReader(*traceStressInputDir, *traceStressStartFile, *traceStressFileLimit)
-	if err != nil {
-		t.Fatal(err)
+	if !*traceStressBatchByBlock || !*traceStressCompactPerWindow || *traceStressMetricsBatches != 16384 || *traceStressOps != 0 {
+		t.Fatal("joint driver expects 16384-block windows, durable flush and block mode")
 	}
-	defer reader.Close()
-
+	openWindow := func(first uint64) *jointInput {
+		return openJoint(t, filepath.Join(*traceStressInputDir, fmt.Sprintf("b%d", first)), first, min(first+16383, *traceStressEndBlock))
+	}
+	j := openWindow(*traceStressStartBlock)
+	var err error
+	sourceFiles := any([]string{filepath.Join(*traceStressInputDir, "manifest.json")})
+	var priorBlocks, priorOps uint64
 	// One archive round is one prune per rotation unit, spaced by the prune
 	// cadence. The binary hot layer rotates over 2^ShardDepth shards; the MPT
 	// hot layer rotates over 2^ShardDepthBits logical domains (bit granularity,
@@ -1196,7 +1236,9 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		"generated_at":              time.Now().Format(time.RFC3339),
 		"base_dir":                  *traceStressBaseDir,
 		"input_dir":                 *traceStressInputDir,
-		"source_files":              reader.files,
+		"input_format":              "LOWDXA01",
+		"parquet_reads_dir":         *traceStressParquetReadsDir,
+		"source_files":              sourceFiles,
 		"start_file":                *traceStressStartFile,
 		"requested_start_file":      *traceStressStartFile,
 		"file_limit":                *traceStressFileLimit,
@@ -1271,6 +1313,8 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	resumePaths(t, *traceStressBaseDir, "state_db", "archive_db")
+	rec := readState(t, j, "amt", uint64(*traceStressShardDepthBits))
 	db, err := leveldb.New(stateDir, 512, 256, "trace-stress", false)
 	if err != nil {
 		t.Fatal(err)
@@ -1335,6 +1379,16 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		}
 	default:
 		t.Fatalf("unknown traceStressHotLayer %q", *traceStressHotLayer)
+	}
+	arm := hotBackend.(interface {
+		RestoreTrial([]byte, []byte, uint64, int64) error
+		TrialSchedule() ([]byte, uint64, int64)
+		TrialEach(func([]byte, []byte) bool)
+		PendingNonmemberProbes() int64
+	})
+	if rec.Blocks > 0 {
+		mustOK(t, arm.RestoreTrial(rec.Root, rec.Schedule, rec.Version, rec.Hot))
+		rec.verify(t, arm.TrialEach)
 	}
 	var stemTrie *StemTrie
 	getValue := hotBackend.Get
@@ -1459,6 +1513,7 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		"Working_Trie_Open_Counted_N", "Working_Trie_Open_Counted_ms",
 		"Comparative_Excl_Working_Trie_Open_ms", "Operations_Excl_Working_Trie_Open_Per_Sec",
 	)
+	header = append(header, "Manual_Compact", "Input_SHA256", "Manual_Compact_ms", "Window_Root")
 	if err := metrics.Write(header); err != nil {
 		t.Fatal(err)
 	}
@@ -1467,9 +1522,10 @@ func TestArchiveStemTraceStress(t *testing.T) {
 	proc, _ := process.NewProcess(int32(os.Getpid()))
 	ResetCommitDiagnostics()
 	selection := traceStressSelection{
-		startBlock: *traceStressStartBlock,
-		endBlock:   *traceStressEndBlock,
-		blockCount: *traceStressBlocks,
+		startBlock:      *traceStressStartBlock,
+		forceStartBlock: *traceStressInputFormat == "xatu-parquet",
+		endBlock:        *traceStressEndBlock,
+		blockCount:      *traceStressBlocks,
 	}
 	var (
 		totalCounts                   traceStressCounts
@@ -1521,6 +1577,8 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		positiveBlockUniqueProofBytes []int64
 		totalUniqueProofBuckets       int64
 	)
+	executedOperations = int64(rec.Ops)
+	prunesDone = int64(rec.Blocks)
 	pruneOne := func() (time.Duration, error) {
 		if *traceStressDisableArchive {
 			return 0, nil
@@ -1534,11 +1592,15 @@ func TestArchiveStemTraceStress(t *testing.T) {
 	}
 
 	flushWindow := func(batchNumber int64) {
+		manual := doCompact(window.lastBlock)
 		currentBucketIO := CurrentMPTBucketReadIOStats()
 		window.bucketIO = currentBucketIO.Sub(prevBucketIO)
 		prevBucketIO = currentBucketIO
 		vc, vn := MPTRedemptionVerifyStats()
 		window.proofVerifyCount = vc - proofVerifyLastCount
+		if window.proofVerifyCount != window.blockUniqueBucketsTotal || prunesDone != int64(rec.Blocks+window.lastBlock-*traceStressStartBlock)+1 {
+			t.Fatal("proof/prune count", window.lastBlock, window.proofVerifyCount, window.blockUniqueBucketsTotal, prunesDone)
+		}
 		window.proofVerify = time.Duration(vn - proofVerifyLastNanos)
 		proofVerifyLastCount, proofVerifyLastNanos = vc, vn
 		cache := cacheDiagnostics()
@@ -1571,6 +1633,7 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		// the boundary where no business batch is in flight, so business
 		// latency timing is untouched; its own duration is reported in the
 		// per-window log line, not in any r/wall metric.
+		var compactDuration time.Duration
 		if *traceStressCompactPerWindow {
 			// Split storage must persist all pathdb diff and buffer nodes before
 			// recording the physical full-node directory. The legacy Flush leaves
@@ -1588,12 +1651,14 @@ func TestArchiveStemTraceStress(t *testing.T) {
 					t.Fatalf("per-window hot-layer flush: %v", err)
 				}
 			}
-			compactStart := time.Now()
-			if err := stateAdapter.Compact(); err != nil {
-				t.Fatalf("per-window compaction: %v", err)
+			if manual {
+				compactStart := time.Now()
+				if err := stateAdapter.Compact(); err != nil {
+					t.Fatalf("per-window compaction: %v", err)
+				}
+				compactDuration = time.Since(compactStart)
+				fmt.Printf("[TRACE_STRESS] batch=%d compact_ms=%d\n", batchNumber, compactDuration.Milliseconds())
 			}
-			windowCompactDur := time.Since(compactStart)
-			fmt.Printf("[TRACE_STRESS] batch=%d compact_ms=%d\n", batchNumber, windowCompactDur.Milliseconds())
 		}
 		diag := LastCommitDiagnostics()
 		fullNodeDBBytes := getDirSize(stateDir)
@@ -1780,6 +1845,7 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		)
 		prevGCPauseNs = mem.PauseTotalNs
 		prevGCNum = mem.NumGC
+		row = append(row, strconv.FormatBool(manual), j.digest(), strconv.FormatFloat(float64(compactDuration)/1e6, 'f', 3, 64), fmt.Sprintf("%x", lastRoot))
 		if err := metrics.Write(row); err != nil {
 			t.Fatal(err)
 		}
@@ -1843,18 +1909,18 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		var blockNumber uint64
 		var reachedBoundary bool
 		var err error
-		if *traceStressBatchByBlock {
-			blockNumber, ops, reachedBoundary, err = selection.collectBlock(reader)
-		} else {
-			ops, reachedBoundary, err = selection.collect(reader, *traceStressBatchSize, remaining)
-			if len(ops) > 0 {
-				blockNumber = ops[0].block
-			}
+		_ = remaining
+		blockNumber, ops, reachedBoundary, err = j.next(t)
+		if !selection.started {
+			selection.started = true
+			selection.firstBlock = blockNumber
 		}
+		selection.lastBlock = blockNumber
+		selection.reachedEndBlock = reachedBoundary
 		if err != nil {
 			t.Fatalf("batch %d parse: %v", batchNumber, err)
 		}
-		if blockNumber == 0 {
+		if blockNumber == 0 && !selection.started {
 			if !selection.started {
 				t.Fatalf("no trace records at or after traceStressStartBlock=%d", *traceStressStartBlock)
 			}
@@ -1869,7 +1935,7 @@ func TestArchiveStemTraceStress(t *testing.T) {
 			}
 		}
 		if *traceStressBatchByBlock {
-			if window.firstBlock == 0 {
+			if len(window.batchWall) == 0 {
 				window.firstBlock = blockNumber
 			}
 			window.lastBlock = blockNumber
@@ -1938,6 +2004,10 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		snapMidCommit := LastCommitDiagnostics()
 		beforeUpdateDiag := LastUpdateDiagnostics()
 		blockProofStart, _, _, _ := MPTRedemptionProofStats()
+		var coldWritesStart, coldDeletesStart int64
+		if counter, ok := hotBackend.(interface{ ColdMutationStats() (int64, int64, int64) }); ok {
+			coldWritesStart, coldDeletesStart, _ = counter.ColdMutationStats()
+		}
 		opOpenCountBefore, opOpenNanosBefore := workingTrieOpenStats()
 		opStart := time.Now()
 		if opTraceWriter != nil {
@@ -2068,8 +2138,17 @@ func TestArchiveStemTraceStress(t *testing.T) {
 				t.Fatal("MPT block verification has no distinct-proof counter")
 			}
 			buckets, uniqueBytes := counter.PendingProofStats()
-			if (redemptions == 0) != (buckets == 0) {
-				t.Fatalf("block %d: redemption/proof mismatch: %d redemptions, %d buckets", blockNumber, redemptions, buckets)
+			var coldMutations int64
+			if counter, ok := hotBackend.(interface{ ColdMutationStats() (int64, int64, int64) }); ok {
+				writes, deletes, _ := counter.ColdMutationStats()
+				coldMutations = writes - coldWritesStart + deletes - coldDeletesStart
+			}
+			var nonmembers int64
+			if counter, ok := hotBackend.(interface{ PendingNonmemberProbes() int64 }); ok {
+				nonmembers = counter.PendingNonmemberProbes()
+			}
+			if err := validateMPTBlockProofSources(redemptions, coldMutations, nonmembers, buckets); err != nil {
+				t.Fatalf("block %d: %v", blockNumber, err)
 			}
 			window.blockRedemptionsAll = append(window.blockRedemptionsAll, redemptions)
 			window.blockUniqueProofBytesAll = append(window.blockUniqueProofBytesAll, uniqueBytes)
@@ -2154,9 +2233,23 @@ func TestArchiveStemTraceStress(t *testing.T) {
 			flushWindow(batchNumber)
 		}
 		if reachedBoundary {
-			break
+			if blockNumber == *traceStressEndBlock {
+				break
+			}
+			priorBlocks += j.seq
+			priorOps += j.total
+			old := j.accounts
+			j = openWindow(blockNumber + 1)
+			j.accounts = old
 		}
 	}
+	if _, e := os.Stdin.Read(make([]byte, 1)); e != io.EOF {
+		t.Fatal("extra input", e)
+	}
+	j.seq += priorBlocks
+	j.total += priorOps
+	rec.Schedule, rec.Version, rec.Hot = arm.TrialSchedule()
+	rec.save(t, j, *traceStressBaseDir, common.BytesToHash(lastRoot).Bytes(), arm.TrialEach)
 	if selection.endBlock > 0 && !selection.reachedEndBlock {
 		t.Fatalf("trace ended at block %d before requested end block %d", selection.lastBlock, selection.endBlock)
 	}
@@ -2191,7 +2284,7 @@ func TestArchiveStemTraceStress(t *testing.T) {
 	}
 	cache := cacheDiagnostics()
 	actualBlockCount := uint64(0)
-	if selection.endBlock >= selection.firstBlock && selection.firstBlock > 0 {
+	if selection.endBlock >= selection.firstBlock && selection.started {
 		actualBlockCount = selection.endBlock - selection.firstBlock + 1
 	}
 	updateDiag := LastUpdateDiagnostics().Sub(initialUpdateDiag)
@@ -2267,6 +2360,13 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		verificationToExclude = time.Duration(proofVerifyTotalNanos)
 	}
 	summary := map[string]any{
+		"cold_mutations": func() any {
+			if counter, ok := hotBackend.(interface{ ColdMutationStats() (int64, int64, int64) }); ok {
+				writes, deletes, payloadIO := counter.ColdMutationStats()
+				return map[string]any{"writes": writes, "deletes": deletes, "local_payload_kv_io_ms": float64(payloadIO) / float64(time.Millisecond), "scope": "cold overwrite/delete; separate from read resurrection; KV I/O is not the full archive-node service cost"}
+			}
+			return nil
+		}(),
 		"status":                                "completed",
 		"finished_at":                           time.Now().Format(time.RFC3339),
 		"elapsed_ms":                            float64(time.Since(started)) / float64(time.Millisecond),
@@ -2403,7 +2503,7 @@ func TestArchiveStemTraceStress(t *testing.T) {
 			t.Fatalf("block proof statistics cover %d of %d blocks", len(allBlockRedemptions), actualBlockCount)
 		}
 		summary["block_redemption_distributions"] = map[string]any{
-			"definition":              "one row per source block; proof bytes sum each distinct bucket's pre-redemption payload and stub metadata once within that block",
+			"definition":              "one row per source block; counts describe read resurrection; proof bytes include distinct pre-mutation buckets for reads, overwrites and deletes",
 			"quantiles":               "exact nearest-rank over the stated block population",
 			"all_blocks":              blockDistributionSummary(allBlockRedemptions, allBlockUniqueProofBytes),
 			"blocks_with_redemptions": blockDistributionSummary(positiveBlockRedemptions, positiveBlockUniqueProofBytes),

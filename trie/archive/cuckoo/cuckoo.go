@@ -101,6 +101,7 @@ func (f *Filter) alternateIndex(i uint, fp uint16) uint {
 }
 
 // Insert 将数据添加到过滤器中。
+// On ErrFull the filter keeps its exact previous placement and count.
 func (f *Filter) Insert(data []byte) error {
 	i1, fp := f.hash(data)
 	primary := f.bucket(i1)
@@ -127,6 +128,9 @@ func (f *Filter) Insert(data []byte) error {
 
 	// 两边都满了，开始踢出（kick-out）逻辑
 	// 确定性地从 i1 开始踢出（原逻辑是随机选择 i1 或 i2）
+	// Only the kick path can evict an existing fingerprint. Save the
+	// original placement here, after both direct insertions have failed.
+	before := append([]uint16(nil), f.data...)
 	i := i1
 
 	for n := 0; n < maxKicks; n++ {
@@ -146,6 +150,7 @@ func (f *Filter) Insert(data []byte) error {
 		}
 	}
 
+	copy(f.data, before)
 	return ErrFull
 }
 

@@ -143,10 +143,11 @@ func TestMPTBlindWriteCrossBucketDuplicate(t *testing.T) {
 	}
 	expirePrune(t, tr, 0)
 
-	// Blind rewrite of k1 plus a fresh key: bucket 1 is full, so the next
-	// rotation materializes bucket 2 holding {k1: v2, k3: w3} — k1 now
-	// lives in two buckets with different values.
-	if err := tr.Put(k1, v2); err != nil {
+	// Construct a legacy duplicate explicitly; public Put now retires it.
+	if err := tr.ensureHotLocked(); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.hot.Update(k1, v2); err != nil {
 		t.Fatal(err)
 	}
 	if err := tr.Put(k3, w3); err != nil {

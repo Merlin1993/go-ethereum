@@ -142,7 +142,7 @@ type Config struct {
 	CuckooSlots   int
 
 	ActivateArchivedKeyOnRead bool
-	// VerifyAtCommit audits every distinct redeemed bucket before the next
+	// VerifyAtCommit audits every distinct proof bucket before the next
 	// commit. Reads are speculative until the audit succeeds.
 	VerifyAtCommit bool
 	// Verification runs across buckets and inside each bucket independently.
@@ -290,6 +290,12 @@ type Trie struct {
 	// Timed KV reads for bucket side records and payloads. Get publishes only
 	// the delta of its own archive probe, excluding classification and pruning.
 	bucketIO bucketIOStats
+	// Only keys proved archive-free by this handle may skip repeated probes.
+	// This bounded cache is cleared at prune, commit and rollback boundaries.
+	cleanMutationKeys                           map[string]struct{}
+	disableCleanMutationCache                   bool // white-box equivalence tests only
+	mutationProbe                               bool // do not mix write-cleanup probes into read hit/FPR telemetry
+	coldWrites, coldDeletes, coldPayloadIONanos int64
 
 	// opTrace caches the MPT_OP_TRACE gate so the hot path pays one field
 	// load per instrumented section (plan item T4).
@@ -319,10 +325,11 @@ type Trie struct {
 	dirtyBuckets []*bucket
 	// A bucket is frozen once, before its first in-block redemption changes it.
 	// Later redemptions from the same bucket are covered by that original proof.
-	pendingAudits     []bucketAudit
-	auditedPaths      map[string]struct{}
-	pendingProofBytes int64
-	checkpoint        committedState
+	pendingAudits          []bucketAudit
+	auditedPaths           map[string]struct{}
+	pendingProofBytes      int64
+	pendingNonmemberProbes int64
+	checkpoint             committedState
 }
 
 type bucketIOStats struct {
@@ -1223,11 +1230,7 @@ func (t *Trie) createBucketLocked(logicalPath []byte, entries []gethtrie.Extract
 		items = append(items, bucketItem(e.Key, e.Value))
 		consumed++
 	}
-	if consumed < len(entries) {
-		// The failed insert permuted the fresh filter's slots; rebuild it
-		// from the absorbed entries so every key stays probe-visible.
-		filter = rebuildFilter(payload, t.config.CuckooBuckets, t.config.CuckooSlots)
-	}
+	// Insert preserves every accepted fingerprint on saturation.
 	path := make([]byte, len(logicalPath)+8)
 	copy(path, logicalPath)
 	binary.BigEndian.PutUint64(path[len(logicalPath):], t.bucketSeq)
@@ -1261,40 +1264,6 @@ func (t *Trie) createBucketLocked(logicalPath []byte, entries []gethtrie.Extract
 	t.makeResidentLocked(b)
 	t.markDirtyLocked()
 	return consumed, nil
-}
-
-// rebuildFilter reconstructs a cuckoo filter holding exactly the given keys.
-// A failed Insert permutes occupied slots and drops the last evicted
-// fingerprint (the kick loop returns ErrFull still holding it), which would
-// surface as a probe false negative for a key the bucket actually holds.
-// Rebuilding from the authoritative entries restores every fingerprint; map
-// iteration order randomizes the kick pattern per attempt.
-func rebuildFilter(entries map[string][]byte, buckets, slots int) *cuckoo.Filter {
-	// Insert in canonical (sorted) order: the serialized filter placement is
-	// committed to by the state root via the stub, and Go randomizes map
-	// iteration per range — unordered insertion makes the root a dice roll.
-	keys := make([]string, 0, len(entries))
-	for key := range entries {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	var filter *cuckoo.Filter
-	for attempt := 0; attempt < 8; attempt++ {
-		filter = cuckoo.New(buckets, slots)
-		ok := true
-		for _, key := range keys {
-			if err := filter.Insert([]byte(key)); err != nil {
-				ok = false
-				break
-			}
-		}
-		if ok {
-			return filter
-		}
-	}
-	// Saturation this persistent is a pathological filter geometry; keep the
-	// last build rather than fail the batch.
-	return filter
 }
 
 // bucketAppendLocked tops up an existing bucket (paper CanAppend): filter,
@@ -1357,21 +1326,15 @@ func (t *Trie) bucketAppendLocked(b *bucket, entries []gethtrie.ExtractedEntry) 
 	}
 	if consumed == 0 {
 		if saturated {
-			// A failed cuckoo insertion may displace an existing fingerprint.
-			// Restore the filter from authoritative entries before retrying
-			// another bucket, even though this append consumed no new key.
-			b.filter = rebuildFilter(b.entries, t.config.CuckooBuckets, t.config.CuckooSlots)
-			t.markBucketDirtyLocked(b)
-			if err := t.hot.ReplaceStub(b.mount, b.path, b.stub()); err != nil {
-				return 0, err
-			}
-			b.stubPending = false
+			// No accepted entries and no changes to the filter or stub.
 			return 0, errBucketSaturated
 		}
 		return 0, nil // empty batch: nothing to rewrite
 	}
 	b.count += newKeys
 	t.archiveBytes += added
+	// The prune commit may have already persisted the pre-operation gauge.
+	t.scheduleDirty = true
 	b.payloadBytes += added
 	t.residentEntries += newKeys
 	// Coverage can only shrink toward the mount path: recompute from the
@@ -1379,11 +1342,6 @@ func (t *Trie) bucketAppendLocked(b *bucket, entries []gethtrie.ExtractedEntry) 
 	b.prefixBuf, b.prefixBits = coveragePrefixBits(b.entries)
 	t.markBucketDirtyLocked(b)
 	t.touchResidentLocked(b)
-	if saturated {
-		// The failed insert permuted the filter's slots; rebuild it from the
-		// authoritative entries so every key stays probe-visible.
-		b.filter = rebuildFilter(b.entries, t.config.CuckooBuckets, t.config.CuckooSlots)
-	}
 	if err := t.hot.ReplaceStub(b.mount, b.path, b.stub()); err != nil {
 		return consumed, err
 	}
@@ -1405,6 +1363,8 @@ func (t *Trie) bucketDeleteLocked(b *bucket, key, value []byte) error {
 	delete(b.entries, string(key))
 	b.count--
 	t.archiveBytes -= int64(8 + len(key) + len(value))
+	// The prune commit may have already persisted the pre-operation gauge.
+	t.scheduleDirty = true
 	b.payloadBytes -= int64(8 + len(key) + len(value))
 	t.residentEntries--
 	t.markBucketDirtyLocked(b)
@@ -1645,13 +1605,13 @@ func (t *Trie) mountEntriesLocked(domainPrefix []byte, entries []gethtrie.Extrac
 
 // archiveProbeLocked times the probe when the op-trace gate is open; the
 // wrapper keeps the gated-off path to one field check with no defer.
-func (t *Trie) archiveProbeLocked(key []byte) (*bucket, []*bucket, []byte, bool, error) {
+func (t *Trie) archiveProbeLocked(key []byte, auditMiss bool) (*bucket, []*bucket, []byte, bool, error) {
 	if !t.opTraceEnabled() {
-		return t.archiveProbeInnerLocked(key)
+		return t.archiveProbeInnerLocked(key, auditMiss)
 	}
 	opTrace.probes.Add(1)
 	start := time.Now()
-	b, hits, value, ok, err := t.archiveProbeInnerLocked(key)
+	b, hits, value, ok, err := t.archiveProbeInnerLocked(key, auditMiss)
 	opTrace.probeNanos.Add(int64(time.Since(start)))
 	return b, hits, value, ok, err
 }
@@ -1678,7 +1638,7 @@ func bucketSeqOf(path []byte) uint64 {
 // so the caller can redeem the newest value AND clean the stale copies;
 // returning only the first route hit resurrected stale values and stranded
 // the newer duplicate (2026-10-06 D=12 investigation).
-func (t *Trie) archiveProbeInnerLocked(key []byte) (*bucket, []*bucket, []byte, bool, error) {
+func (t *Trie) archiveProbeInnerLocked(key []byte, auditMiss bool) (*bucket, []*bucket, []byte, bool, error) {
 	// Collect EVERY filter-hit bucket on the route: split siblings share one
 	// mount node, and a cuckoo false positive (or a genuinely missing entry)
 	// in one sibling must not mask the bucket that actually holds the key.
@@ -1709,15 +1669,21 @@ func (t *Trie) archiveProbeInnerLocked(key []byte) (*bucket, []*bucket, []byte, 
 			filterStart := time.Now()
 			filterHit := b.filter.Lookup(key)
 			filterDur := time.Since(filterStart)
-			archivetrie.RecordMPTFilterProbeLatency(int64(filterDur))
+			if !t.mutationProbe {
+				archivetrie.RecordMPTFilterProbeLatency(int64(filterDur))
+			}
 			if t.opTraceEnabled() {
 				opTrace.filterNanos.Add(int64(filterDur))
 			}
 			if !filterHit {
-				archivetrie.RecordMPTFilterLookup(false)
+				if !t.mutationProbe {
+					archivetrie.RecordMPTFilterLookup(false)
+				}
 				return false
 			}
-			archivetrie.RecordMPTFilterLookup(true)
+			if !t.mutationProbe {
+				archivetrie.RecordMPTFilterLookup(true)
+			}
 		}
 		candidates = append(candidates, b)
 		return false // keep walking: later stubs may hold the key
@@ -1737,9 +1703,17 @@ func (t *Trie) archiveProbeInnerLocked(key []byte) (*bucket, []*bucket, []byte, 
 			hits = append(hits, b)
 			continue
 		}
+		// A negative lookup in a candidate payload also depends on that bucket.
+		// Keep the first snapshot per block, including mixed misses and hits.
+		if auditMiss && t.config.VerifyAtCommit {
+			t.captureBucketAuditLocked(b)
+			t.pendingNonmemberProbes++
+		}
 		// The filter claimed the key but the payload denies it: a genuine
 		// cuckoo false positive — feed the G4 telemetry and keep looking.
-		archivetrie.RecordMPTFilterFalsePositive()
+		if !t.mutationProbe {
+			archivetrie.RecordMPTFilterFalsePositive()
+		}
 	}
 	if len(hits) == 0 {
 		return nil, nil, nil, false, nil
@@ -1796,6 +1770,7 @@ func (t *Trie) saveCheckpointLocked() {
 // rollbackUncommittedLocked discards the speculative working tree and bucket
 // handles. The last committed root and pathdb layer remain available.
 func (t *Trie) rollbackUncommittedLocked() {
+	clear(t.cleanMutationKeys)
 	t.hot = nil
 	t.buckets = make(map[string]*bucket)
 	t.archiveLRU = list.New()
@@ -1804,6 +1779,7 @@ func (t *Trie) rollbackUncommittedLocked() {
 	t.dirty, t.scheduleDirty = false, false
 	t.pendingAudits, t.auditedPaths = nil, nil
 	t.pendingProofBytes = 0
+	t.pendingNonmemberProbes = 0
 	t.block, t.bucketSeq = t.checkpoint.block, t.checkpoint.bucketSeq
 	t.archiveBytes, t.liveHotLeaves = t.checkpoint.archiveBytes, t.checkpoint.liveHotLeaves
 	t.baseBit, t.pruneDomainIdx = t.checkpoint.baseBit, t.checkpoint.pruneDomainIdx
@@ -1833,7 +1809,14 @@ func (t *Trie) captureBucketAuditLocked(b *bucket) {
 	t.pendingProofBytes += int64(len(b.metaBytes)) + b.payloadBytes
 }
 
-// PendingProofStats returns this block's distinct redeemed-bucket count and
+// PendingNonmemberProbes counts negative payload probes, before deduplication.
+func (t *Trie) PendingNonmemberProbes() int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.pendingNonmemberProbes
+}
+
+// PendingProofStats returns this block's distinct audited bucket count and
 // aggregate proof bytes. Repeated Get calls against the same original bucket
 // contribute to the redemption count, but add no duplicate proof bytes.
 func (t *Trie) PendingProofStats() (buckets, proofBytes int64) {
@@ -1922,6 +1905,14 @@ func (t *Trie) auditPendingLocked() error {
 	return nil
 }
 
+// SetActivateArchivedKeyOnRead allows correctness checks to read without
+// changing the replay's natural resurrection schedule.
+func (t *Trie) SetActivateArchivedKeyOnRead(enabled bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.config.ActivateArchivedKeyOnRead = enabled
+}
+
 // Get returns a value from the hot tree or from an archived domain bucket.
 func (t *Trie) Get(key []byte) ([]byte, error) {
 	lockStart := t.opTraceStart()
@@ -1948,7 +1939,7 @@ func (t *Trie) Get(key []byte) ([]byte, error) {
 	}
 	archivetrie.RecordMPTHotMissQuery()
 	ioBefore := t.bucketIO
-	b, hits, value, fromArchive, err := t.archiveProbeLocked(key)
+	b, hits, value, fromArchive, err := t.archiveProbeLocked(key, t.config.ActivateArchivedKeyOnRead)
 	archivetrie.RecordMPTBucketReadIO(
 		t.bucketIO.metaReads-ioBefore.metaReads, t.bucketIO.metaNanos-ioBefore.metaNanos,
 		t.bucketIO.payloadReads-ioBefore.payloadReads, t.bucketIO.payloadNanos-ioBefore.payloadNanos,
@@ -2020,6 +2011,7 @@ func (t *Trie) Get(key []byte) ([]byte, error) {
 		// promotion timer above covers). Recorded on every resurrection,
 		// never sampled.
 		archivetrie.RecordMPTRedemptionProofHistogram(proofBytes, int64(time.Since(promotionStart)))
+		t.rememberCleanMutationKeyLocked(key)
 	}
 	return value, nil
 }
@@ -2051,7 +2043,7 @@ func (t *Trie) GetValueRef(key []byte) ([]byte, bool, error) {
 	if t.opTraceEnabled() {
 		opTrace.hotMisses.Add(1)
 	}
-	_, _, archived, ok, err := t.archiveProbeLocked(key)
+	_, _, archived, ok, err := t.archiveProbeLocked(key, false)
 	if err != nil {
 		return nil, false, err
 	}
@@ -2061,21 +2053,88 @@ func (t *Trie) GetValueRef(key []byte) ([]byte, bool, error) {
 	return crypto.Keccak256(archived), true, nil
 }
 
+// retireArchivedKeyLocked removes all physical archived copies before a write
+// or deletion. Original bucket contents remain authenticated by commit audits.
+func (t *Trie) retireArchivedKeyLocked(key []byte, deleting bool) error {
+	// No archive bucket has ever been created. bucketSeq is persisted by
+	// the current schedule format and monotonically increases on creation.
+	if t.bucketSeq == 0 {
+		return nil
+	}
+	if _, clean := t.cleanMutationKeys[string(key)]; clean && !t.disableCleanMutationCache {
+		return nil
+	}
+	t.mutationProbe = true
+	payloadBefore := t.bucketIO.payloadNanos
+	defer func() { t.mutationProbe = false; t.coldPayloadIONanos += t.bucketIO.payloadNanos - payloadBefore }()
+	_, hits, _, _, err := t.archiveProbeLocked(key, true)
+	if err != nil {
+		return err
+	}
+	for _, b := range hits {
+		if err := t.loadBucketLocked(b); err != nil {
+			return err
+		}
+		if t.config.VerifyAtCommit {
+			t.captureBucketAuditLocked(b)
+		} else if ecmhVerifyGate {
+			if err := t.verifyBucketLocked(b); err != nil {
+				return err
+			}
+		}
+		value, exists := b.entries[string(key)]
+		if !exists {
+			return fmt.Errorf("mpt archive: probed key disappeared from bucket %x", b.path)
+		}
+		if err := t.bucketDeleteLocked(b, key, value); err != nil {
+			return err
+		}
+	}
+	if len(hits) > 0 {
+		if deleting {
+			t.coldDeletes++
+		} else {
+			t.coldWrites++
+		}
+	}
+	t.rememberCleanMutationKeyLocked(key)
+	return nil
+}
+
+func (t *Trie) rememberCleanMutationKeyLocked(key []byte) {
+	if t.disableCleanMutationCache {
+		return
+	}
+	if t.cleanMutationKeys == nil {
+		t.cleanMutationKeys = make(map[string]struct{})
+	}
+	if len(t.cleanMutationKeys) >= 4096 {
+		clear(t.cleanMutationKeys)
+	}
+	t.cleanMutationKeys[string(key)] = struct{}{}
+}
+
+// ColdMutationStats reports cold writes/deletes separately from read resurrection.
+// Payload I/O is only local KV Get wall time, not all archive-node service work.
+func (t *Trie) ColdMutationStats() (writes, deletes, payloadIONanos int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.coldWrites, t.coldDeletes, t.coldPayloadIONanos
+}
+
 // Put writes a value into the hot tree.
 //
-// Workload premise (user ruling 2026-10-05): the EVM reads every key before
-// writing it, and the read path resurrects an archived key back into the
-// hot layer — so by the time Put runs there is no archived copy to release,
-// and probing the archive here would be pure per-write overhead. A blind
-// write (Put without a preceding read of an archived key) would violate the
-// exactly-one-live-copy invariant; the probe path's DuplicateArchivedKey
-// diagnostic counter is the zero-cost tripwire for such workloads.
+// An overwrite retires archived copies even if the caller did not read first.
+// Repeated writes may reuse a bounded proof of absence within one prune boundary.
 func (t *Trie) Put(key, value []byte) error {
 	lockStart := t.opTraceStart()
 	t.mu.Lock()
 	opTraceAdd(&opTrace.lockNanos, lockStart)
 	defer t.mu.Unlock()
 	if err := t.ensureHotLocked(); err != nil {
+		return err
+	}
+	if err := t.retireArchivedKeyLocked(key, false); err != nil {
 		return err
 	}
 	if t.opTraceEnabled() {
@@ -2099,17 +2158,16 @@ func (t *Trie) PutBatch(entries []KeyValue) error {
 	return nil
 }
 
-// Delete removes a key from the hot tree. Like Put it does not probe the
-// archive: the EVM read-before-write premise means the key was already
-// resurrected (or never archived). A blind delete of an archived key leaves
-// the archived copy behind — the probe path's DuplicateArchivedKey counter
-// is the tripwire for that workload violation.
+// Delete removes the hot value and every authenticated archived copy.
 func (t *Trie) Delete(key []byte) error {
 	lockStart := t.opTraceStart()
 	t.mu.Lock()
 	opTraceAdd(&opTrace.lockNanos, lockStart)
 	defer t.mu.Unlock()
 	if err := t.ensureHotLocked(); err != nil {
+		return err
+	}
+	if err := t.retireArchivedKeyLocked(key, true); err != nil {
 		return err
 	}
 	if t.opTraceEnabled() {
@@ -2144,6 +2202,7 @@ func (t *Trie) DeleteBatch(keys [][]byte) error {
 func (t *Trie) PruneNextShard() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	clear(t.cleanMutationKeys)
 	if t.config.VerifyAtCommit && len(t.pendingAudits) != 0 {
 		return errors.New("mpt archive: commit pending bucket audits before pruning the next block")
 	}
@@ -2374,6 +2433,7 @@ func (t *Trie) Commit() ([]byte, error) {
 }
 
 func (t *Trie) commitToBatchLocked(batch archivetrie.Batcher) ([]byte, error) {
+	clear(t.cleanMutationKeys)
 	if t.config.VerifyAtCommit {
 		if err := t.auditPendingLocked(); err != nil {
 			return nil, err
@@ -2406,6 +2466,7 @@ func (t *Trie) commitToBatchLocked(batch archivetrie.Batcher) ([]byte, error) {
 	if !t.dirty && !t.scheduleDirty {
 		t.pendingAudits, t.auditedPaths = nil, nil
 		t.pendingProofBytes = 0
+		t.pendingNonmemberProbes = 0
 		return t.rootBytes(), nil
 	}
 	if t.dirty {
@@ -2473,6 +2534,7 @@ func (t *Trie) commitToBatchLocked(batch archivetrie.Batcher) ([]byte, error) {
 	t.evictArchivesLocked(false)
 	t.pendingAudits, t.auditedPaths = nil, nil
 	t.pendingProofBytes = 0
+	t.pendingNonmemberProbes = 0
 	t.saveCheckpointLocked()
 	return t.rootBytes(), nil
 }
@@ -2489,8 +2551,13 @@ func (t *Trie) ForEach(fn func(key, value []byte) bool) {
 func (t *Trie) ForEachPrefix(prefix []byte, prefixBits int, fn func(key, value []byte) bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if err := t.ensureHotLocked(); err != nil {
+		return
+	}
 	values := make(map[string][]byte)
-	if hot, err := t.hotTrieLocked(); err == nil {
+	duplicates := make(map[string]struct{})
+	hot, hotErr := t.hotTrieLocked()
+	if hotErr == nil {
 		_ = hot.CollectLeavesWithin(prefix, func(key, value []byte) bool {
 			values[string(key)] = bytes.Clone(value)
 			return true
@@ -2514,9 +2581,25 @@ func (t *Trie) ForEachPrefix(prefix []byte, prefixBits int, fn func(key, value [
 				if len(prefix) > 0 && !bytes.HasPrefix([]byte(key), prefix) {
 					continue
 				}
-				values[key] = value
+				if _, exists := values[key]; exists {
+					duplicates[key] = struct{}{}
+				} else {
+					values[key] = value
+				}
 			}
 		})
+	}
+	// Resolve multiple physical versions with the same hot-first lookup as Get.
+	for key := range duplicates {
+		if hotErr == nil {
+			if current, err := hot.Get([]byte(key)); err == nil && len(current) != 0 {
+				values[key] = current
+				continue
+			}
+		}
+		if _, _, archived, found, err := t.archiveProbeLocked([]byte(key), false); err == nil && found {
+			values[key] = archived
+		}
 	}
 	keys := make([]string, 0, len(values))
 	for key := range values {
@@ -2760,4 +2843,26 @@ func (r nodeReader) Node(_ common.Hash, _ []byte, hash common.Hash) ([]byte, err
 	}
 	r.cache.put(hash, blob)
 	return blob, nil
+}
+
+// Resume only a fully persisted state matching the supplied checkpoint.
+func (t *Trie) RestoreTrial(root, schedule []byte, version uint64, hot int64) error {
+	if t.tdb == nil || len(root) != 32 || t.root != (common.Hash{}) || t.hot != nil || t.dirty || !bytes.Equal(schedule, t.encodeSchedule()) {
+		return errors.New("invalid checkpoint or schedule")
+	}
+	h := common.BytesToHash(root)
+	if _, err := t.tdb.NodeReader(h); err != nil {
+		return err
+	}
+	t.root = h
+	if err := t.ensureHotLocked(); err != nil {
+		return err
+	}
+	t.block = version
+	t.liveHotLeaves = hot
+	t.saveCheckpointLocked()
+	return nil
+}
+func (t *Trie) TrialSchedule() ([]byte, uint64, int64) {
+	return t.encodeSchedule(), t.block, t.liveHotLeaves
 }

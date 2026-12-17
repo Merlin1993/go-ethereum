@@ -730,7 +730,7 @@ func (t *Trie) collectWithin(n node, prefix, hexPrefix []byte, fn func(key, valu
 	case nil:
 		return true, nil
 	case *shortNode:
-		if matchLen == len(prefix) { // prefix exhausted: whole subtree matches
+		if matchLen == len(hexPrefix) { // prefix exhausted: whole subtree matches
 			return t.collect(n, prefix, fn)
 		}
 		// Compare the short node's key with the remaining hex prefix.
@@ -744,13 +744,9 @@ func (t *Trie) collectWithin(n node, prefix, hexPrefix []byte, fn func(key, valu
 		if !bytes.Equal(remaining, n.Key[:len(remaining)]) {
 			return true, nil
 		}
-		if _, isVal := n.Val.(valueNode); isVal {
-			// The leaf sits at a shorter path than the prefix: not within.
-			return true, nil
-		}
-		return t.collectWithin(n.Val, concat(prefix, n.Key[:len(remaining)]...), hexPrefix, fn)
+		return t.collect(n, prefix, fn)
 	case *fullNode:
-		if matchLen == len(prefix) {
+		if matchLen == len(hexPrefix) {
 			return t.collect(n, prefix, fn)
 		}
 		nibble := hexPrefix[len(prefix)]

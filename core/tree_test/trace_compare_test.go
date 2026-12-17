@@ -2,7 +2,10 @@ package tree
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -35,6 +39,8 @@ import (
 )
 
 var (
+	traceCompareFinalStorage      = flag.Bool("traceCompareFinalStorage", false, "Close, compact, reopen, traverse and export the final MPT")
+	traceCompareExpectedRoot      = flag.String("traceCompareExpectedRoot", "", "Expected final MPT root, checked before final storage measurement")
 	traceCompareInputDir          = flag.String("traceCompareInputDir", "", "Directory containing state_access_trace_*.csv.gz files")
 	traceCompareCompactPerWindow  = flag.Bool("traceCompareCompactPerWindow", true, "Run a full LevelDB compaction at each metrics-window boundary, BEFORE measuring State_Bytes, so storage reflects live data only; mirrors the AMT arm's traceStressCompactPerWindow for a same-protocol comparison")
 	traceCompareEngine            = flag.String("traceCompareEngine", "mpt", "Comparison engine: mpt or verkle")
@@ -44,6 +50,7 @@ var (
 	traceCompareEndBlock          = flag.Uint64("traceCompareEndBlock", 0, "Last inclusive trace block; zero disables an explicit end boundary")
 	traceCompareBlocks            = flag.Uint64("traceCompareBlocks", 0, "Replay this many blocks from the first selected block; incompatible with traceCompareEndBlock")
 	traceCompareBatchSize         = flag.Int("traceCompareBatchSize", 4000, "Trace operations per root/commit cycle")
+	traceCompareBatchByBlock      = flag.Bool("traceCompareBatchByBlock", false, "Use one root/commit cycle per source block, including empty trace blocks")
 	traceCompareMetricsBatches    = flag.Int("traceCompareMetricsBatches", 2500, "Commit batches per metrics row")
 	traceCompareTimingSampleEvery = flag.Int64("traceCompareTimingSampleEvery", 1000, "Sample operation latency every N operations; zero disables")
 	traceCompareStartFile         = flag.Int("traceCompareStartFile", 0, "Zero-based sorted trace shard index to start from")
@@ -273,6 +280,8 @@ type traceCompareSelection struct {
 	started         bool
 	firstBlock      uint64
 	lastBlock       uint64
+	nextBlock       uint64
+	pending         *traceCompareOp
 	reachedEOF      bool
 	reachedEndBlock bool
 }
@@ -315,6 +324,80 @@ func (s *traceCompareSelection) collect(reader *traceCompareReader, limit int, r
 		}
 	}
 	return ops, false, nil
+}
+
+// collectBlock returns one real block number per call. Missing trace blocks
+// produce an empty cycle, while a block with more than 4000 operations stays
+// intact. The pending operation begins the next block on the following call.
+func (s *traceCompareSelection) collectBlock(reader *traceCompareReader) (uint64, []traceCompareOp, bool, error) {
+	if !s.started {
+		for {
+			op, err := reader.Read()
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					s.reachedEOF = true
+					return 0, nil, true, nil
+				}
+				return 0, nil, false, err
+			}
+			if op.block < s.startBlock {
+				continue
+			}
+			s.started = true
+			s.firstBlock = op.block
+			if s.startBlock > 0 {
+				s.firstBlock = s.startBlock
+			}
+			s.nextBlock = s.firstBlock
+			if s.blockCount > 0 {
+				s.endBlock = s.firstBlock + s.blockCount - 1
+			}
+			s.pending = &op
+			break
+		}
+	}
+	block := s.nextBlock
+	if s.endBlock > 0 && block > s.endBlock {
+		s.reachedEndBlock = true
+		return 0, nil, true, nil
+	}
+	var ops []traceCompareOp
+	for {
+		var op traceCompareOp
+		if s.pending != nil {
+			op = *s.pending
+			s.pending = nil
+		} else {
+			var err error
+			op, err = reader.Read()
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					s.reachedEOF = true
+					s.lastBlock = block
+					s.nextBlock = block + 1
+					if s.endBlock > 0 && block == s.endBlock {
+						s.reachedEndBlock = true
+					}
+					return block, ops, true, nil
+				}
+				return 0, nil, false, err
+			}
+		}
+		if op.block < block {
+			return 0, nil, false, fmt.Errorf("out-of-order source block %d after block %d", op.block, block)
+		}
+		if op.block > block {
+			s.pending = &op
+			s.lastBlock = block
+			s.nextBlock = block + 1
+			if s.endBlock > 0 && block == s.endBlock {
+				s.reachedEndBlock = true
+				return block, ops, true, nil
+			}
+			return block, ops, false, nil
+		}
+		ops = append(ops, op)
+	}
 }
 
 type traceCompareWindow struct {
@@ -527,9 +610,62 @@ func TestTraceCompareSelection(t *testing.T) {
 	}
 }
 
+func TestTraceCompareCollectBlock(t *testing.T) {
+	dir := t.TempDir()
+	file, err := os.Create(filepath.Join(dir, "state_access_trace_000000001_000000004.csv.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(file)
+	writer := csv.NewWriter(gz)
+	if err := writer.Write(strings.Split(traceCompareHeader, ",")); err != nil {
+		t.Fatal(err)
+	}
+	for _, block := range []uint64{1, 2, 4} {
+		count := 1
+		if block == 2 {
+			count = 4101
+		}
+		for i := 0; i < count; i++ {
+			if err := writer.Write([]string{strconv.FormatUint(block, 10), "0", strconv.Itoa(i), "account", "0x0000000000000000000000000000000000001234", "", "read", common.Hash{}.Hex(), "32"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := newTraceCompareReader(dir, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	selection := traceCompareSelection{startBlock: 1, endBlock: 4}
+	for _, want := range []struct {
+		block uint64
+		count int
+		end   bool
+	}{{1, 1, false}, {2, 4101, false}, {3, 0, false}, {4, 1, true}} {
+		block, ops, end, err := selection.collectBlock(reader)
+		if err != nil || block != want.block || len(ops) != want.count || end != want.end {
+			t.Fatalf("block=%d ops=%d end=%t err=%v; want %+v", block, len(ops), end, err, want)
+		}
+	}
+	if !selection.reachedEndBlock {
+		t.Fatal("end block was not reached")
+	}
+}
+
 // TestTrieTraceCompare replays the same ordered state-access trace used by the
-// ASCT benchmark against either MPT or Verkle. All engines consume the same
-// 32-byte structural keys, values, operation order, and 4000-op commit cadence.
+// AMT benchmark against either MPT or Verkle. Block mode commits once per
+// source block, including blocks without trace operations.
 func TestTrieTraceCompare(t *testing.T) {
 	engine := strings.ToLower(*traceCompareEngine)
 	if engine != "mpt" && engine != "verkle" {
@@ -542,6 +678,9 @@ func TestTrieTraceCompare(t *testing.T) {
 		t.Fatal("-traceCompareBaseDir must name a fresh output directory")
 	}
 	blockBoundary := *traceCompareEndBlock > 0 || *traceCompareBlocks > 0
+	if *traceCompareBatchByBlock && !blockBoundary {
+		t.Fatal("traceCompareBatchByBlock requires traceCompareEndBlock or traceCompareBlocks")
+	}
 	if *traceCompareOps <= 0 && !blockBoundary {
 		t.Fatal("traceCompareOps must be positive when no end block or block count is set")
 	}
@@ -579,32 +718,50 @@ func TestTrieTraceCompare(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reader, err := newTraceCompareReader(*traceCompareInputDir, *traceCompareStartFile, *traceCompareFileLimit)
-	if err != nil {
-		t.Fatal(err)
+	if !*traceCompareBatchByBlock || !*traceCompareCompactPerWindow || *traceCompareMetricsBatches != 16384 || *traceCompareOps != 0 {
+		t.Fatal("joint driver expects 16384-block windows, durable flush and block mode")
 	}
-	defer reader.Close()
-
+	j := openJoint(t, *traceCompareInputDir, *traceCompareStartBlock, *traceCompareEndBlock)
+	var err error
+	resumePaths(t, *traceCompareBaseDir, "state_db")
+	rec := readState(t, j, "mpt", 0)
 	ldb, err := leveldb.New(stateDir, 512, 256, "trace-compare", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ldb.Close()
+	storageClosed := false
+	defer func() {
+		if !storageClosed {
+			ldb.Close()
+		}
+	}()
 
 	counter := &byteCountingStore{KeyValueStore: ldb}
 	mdb := ethdb.WrapWithStats(counter)
 	diskDB := rawdb.NewDatabase(mdb)
 	cacheConfig := core.DefaultCacheConfigWithScheme(rawdb.PathScheme)
 	cacheConfig.SnapshotLimit = 0
-	// PathDB.Commit caps to this layer count. Zero forces every batch through
-	// diffToDisk, matching the ASCT driver's per-batch durable commit cadence.
+	// Match the AMT hot layer: ordinary pathdb commits may retain one diff layer.
+	// Each metrics window later uses CommitAll before compaction and measurement.
 	previousLayerCount := common.VerkleLayerCount
-	common.VerkleLayerCount = 0
+	common.VerkleLayerCount = 1
 	defer func() { common.VerkleLayerCount = previousLayerCount }()
 	trieDB := triedb.NewDatabase(diskDB, cacheConfig.TriedbConfig(engine == "verkle"))
-	defer trieDB.Close()
+	defer func() {
+		if !storageClosed {
+			trieDB.Close()
+		}
+	}()
 
 	lastRoot := types.EmptyRootHash
+	if rec.Blocks > 0 {
+		got, e := diskDB.Get(lastRootKey)
+		mustOK(t, e)
+		if !bytes.Equal(got, rec.Root) {
+			t.Fatal("root marker")
+		}
+		lastRoot = common.BytesToHash(rec.Root)
+	}
 	var pointCache *trieutils.PointCache
 	var mpt *trie.Trie
 	var verkle *trie.VerkleTrie
@@ -620,19 +777,25 @@ func TestTrieTraceCompare(t *testing.T) {
 	}
 
 	metadata := map[string]any{
-		"generated_at":                time.Now().Format(time.RFC3339),
-		"engine":                      engine,
-		"input_dir":                   *traceCompareInputDir,
-		"source_files":                reader.files,
+		"generated_at": time.Now().Format(time.RFC3339),
+		"engine":       engine,
+		"input_dir":    *traceCompareInputDir,
+		"source_files": []string{*traceCompareInputDir + ".bin"}, "input_format": "LOWDXA01",
 		"operations":                  *traceCompareOps,
 		"start_block":                 *traceCompareStartBlock,
 		"end_block":                   *traceCompareEndBlock,
 		"block_count":                 *traceCompareBlocks,
 		"batch_size":                  *traceCompareBatchSize,
+		"batch_by_block":              *traceCompareBatchByBlock,
 		"metrics_batches":             *traceCompareMetricsBatches,
+		"compact_per_window":          *traceCompareCompactPerWindow,
+		"final_storage":               *traceCompareFinalStorage,
+		"expected_final_root":         *traceCompareExpectedRoot,
+		"leveldb":                     map[string]any{"cache_mb": 512, "handles": 256, "compression": "Snappy", "bloom_bits_per_key": 10},
+		"storage_protocol":            "per-window compaction; final close/compact/close; readonly root traversal and verified sorted state export; separate normalized record rebuild",
 		"timing_sample_every":         *traceCompareTimingSampleEvery,
 		"node_storage":                rawdb.PathScheme,
-		"path_db_diff_layers":         0,
+		"path_db_diff_layers":         1,
 		"key_rule":                    "BinaryTree/Verkle structural key for account, storage, and code",
 		"value_rule":                  "32-byte value_hash; deterministic key/op hash when absent",
 		"storage_zero_hash_is_delete": true,
@@ -661,8 +824,9 @@ func TestTrieTraceCompare(t *testing.T) {
 		"Timing_Samples", "Sampled_Reads", "Sampled_Read_ms", "Sampled_Writes", "Sampled_Write_ms", "Sampled_Deletes", "Sampled_Delete_ms",
 		"Measured_Wall_ms", "Operations_Per_Sec", "Batch_P50_ms", "Batch_P95_ms", "Batch_P99_ms", "Batch_Max_ms",
 		"State_Bytes", "RSS_Bytes", "Heap_Bytes",
-		"Path_Written_Bytes", "Path_Buffered_Bytes", "Path_Diff_Bytes",
+		"Path_Written_Bytes", "Path_Buffered_Bytes", "Path_Diff_Bytes", "Before_Compact_State_Bytes", "Compact_ms",
 	}
+	header = append(header, "Manual_Compact", "Input_SHA256", "Manual_Compact_ms", "Window_Root")
 	if err := metrics.Write(header); err != nil {
 		t.Fatal(err)
 	}
@@ -688,7 +852,21 @@ func TestTrieTraceCompare(t *testing.T) {
 		started                                     = time.Now()
 	)
 
+	executedOperations = int64(rec.Ops)
+	scan := func(fn func([]byte, []byte) bool) {
+		it, e := mpt.NodeIterator(nil)
+		mustOK(t, e)
+		n := trie.NewIterator(it)
+		for n.Next() {
+			if !fn(n.Key, n.Value) {
+				break
+			}
+		}
+		mustOK(t, n.Err)
+	}
+	rec.verify(t, scan)
 	flushWindow := func(batchNumber int64) {
+		manual := doCompact(window.lastBlock)
 		measured := window.operations + window.root + window.dbWrite
 		opsPerSec := float64(window.counts.total()) / measured.Seconds()
 		var mem runtime.MemStats
@@ -703,28 +881,50 @@ func TestTrieTraceCompare(t *testing.T) {
 		// 2026-10-12): compact at the window boundary before scanning the
 		// directory, so State_Bytes reflects live data only. Runs between
 		// business batches; never counted in any timing column.
+		beforeCompact, err := replayMeasureDir(stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var compactDuration time.Duration
 		if *traceCompareCompactPerWindow {
-			compactStart := time.Now()
-			if err := ldb.Compact(nil, nil); err != nil {
-				t.Fatalf("per-window compaction: %v", err)
+			if err := trieDB.CommitAll(lastRoot); err != nil {
+				t.Fatalf("durable flush: %v", err)
 			}
-			fmt.Printf("[TRACE_COMPARE] window compact_ms=%d\n", time.Since(compactStart).Milliseconds())
+			if engine == "mpt" {
+				mpt, err = trie.New(trie.TrieID(lastRoot), trieDB)
+			} else {
+				verkle, err = trie.NewVerkleTrie(lastRoot, trieDB, pointCache)
+			}
+			if err != nil {
+				t.Fatalf("per-window trie reload: %v", err)
+			}
+			if manual {
+				compactStart := time.Now()
+				if err := ldb.Compact(nil, nil); err != nil {
+					t.Fatal(err)
+				}
+				compactDuration = time.Since(compactStart)
+			}
 		}
 		diskSize, _ := GetDirSize(stateDir)
 		diffs, buffered, _ := trieDB.Size()
+		if *traceCompareCompactPerWindow && (diffs != 0 || buffered != 0) {
+			t.Fatalf("per-window durable flush left pathdb bytes: diff=%v buffer=%v", diffs, buffered)
+		}
 		row := []string{
 			strconv.FormatInt(batchNumber-int64(len(window.batchWall))+1, 10), strconv.FormatInt(batchNumber, 10), strconv.FormatInt(batchNumber, 10), strconv.FormatInt(totalCounts.total(), 10),
 			strconv.FormatUint(window.firstBlock, 10), strconv.FormatUint(window.lastBlock, 10), strconv.FormatInt(window.counts.total(), 10),
 			strconv.FormatInt(window.counts.Reads, 10), strconv.FormatInt(window.counts.Touches, 10), strconv.FormatInt(window.counts.Writes, 10), strconv.FormatInt(window.counts.Creates, 10), strconv.FormatInt(window.counts.Deletes, 10),
 			strconv.FormatInt(executedGets, 10), strconv.FormatInt(executedPuts, 10), strconv.FormatInt(executedDeletes, 10),
-			traceCompareMS(window.parse), traceCompareMS(window.operations), traceCompareMS(window.root), traceCompareMS(window.dbWrite), traceCompareMS(measured),
+			traceCompareMS(window.parse), traceCompareMS(window.operations), traceCompareMS(window.root), traceCompareMS(window.dbWrite),
 			strconv.FormatInt(window.timing.Samples, 10), strconv.FormatInt(window.timing.Reads, 10), traceCompareMS(time.Duration(window.timing.ReadNanos)),
 			strconv.FormatInt(window.timing.Writes, 10), traceCompareMS(time.Duration(window.timing.WriteNanos)),
 			strconv.FormatInt(window.timing.Deletes, 10), traceCompareMS(time.Duration(window.timing.DeleteNanos)),
-			strconv.FormatFloat(opsPerSec, 'f', 2, 64), traceCompareMS(traceComparePercentile(window.batchWall, .50)), traceCompareMS(traceComparePercentile(window.batchWall, .95)), traceCompareMS(traceComparePercentile(window.batchWall, .99)), traceCompareMS(traceComparePercentile(window.batchWall, 1)),
+			traceCompareMS(measured), strconv.FormatFloat(opsPerSec, 'f', 2, 64), traceCompareMS(traceComparePercentile(window.batchWall, .50)), traceCompareMS(traceComparePercentile(window.batchWall, .95)), traceCompareMS(traceComparePercentile(window.batchWall, .99)), traceCompareMS(traceComparePercentile(window.batchWall, 1)),
 			strconv.FormatInt(diskSize, 10), strconv.FormatUint(rss, 10), strconv.FormatUint(mem.HeapAlloc, 10),
-			strconv.FormatInt(counter.written.Load(), 10), strconv.FormatInt(int64(buffered), 10), strconv.FormatInt(int64(diffs), 10),
+			strconv.FormatInt(counter.written.Load(), 10), strconv.FormatInt(int64(buffered), 10), strconv.FormatInt(int64(diffs), 10), strconv.FormatInt(beforeCompact.FileBytes, 10), traceCompareMS(compactDuration),
 		}
+		row = append(row, strconv.FormatBool(manual), j.digest(), strconv.FormatFloat(float64(compactDuration)/1e6, 'f', 3, 64), fmt.Sprintf("%x", lastRoot))
 		if err := metrics.Write(row); err != nil {
 			t.Fatal(err)
 		}
@@ -743,19 +943,47 @@ func TestTrieTraceCompare(t *testing.T) {
 		if *traceCompareOps == 0 {
 			remaining = 0
 		}
-		ops, reachedBoundary, err := selection.collect(reader, *traceCompareBatchSize, remaining)
+		var (
+			blockNumber     uint64
+			ops             []traceCompareOp
+			reachedBoundary bool
+		)
+		_ = remaining
+		blockNumber, ops, reachedBoundary, err = j.next(t)
+		if !selection.started {
+			selection.started = true
+			selection.firstBlock = blockNumber
+		}
+		selection.lastBlock = blockNumber
+		selection.reachedEndBlock = reachedBoundary
 		if err != nil {
 			t.Fatalf("batch %d parse: %v", batchNumber, err)
 		}
-		if len(ops) == 0 {
+		if len(ops) == 0 && !*traceCompareBatchByBlock {
+			if !selection.started {
+				t.Fatalf("no trace records at or after traceCompareStartBlock=%d", *traceCompareStartBlock)
+			}
+			break
+		}
+		if *traceCompareBatchByBlock && blockNumber == 0 && !selection.started {
 			if !selection.started {
 				t.Fatalf("no trace records at or after traceCompareStartBlock=%d", *traceCompareStartBlock)
 			}
 			break
 		}
 		totalBatches = batchNumber
-		window.firstBlock = ops[0].block
-		window.lastBlock = ops[len(ops)-1].block
+		if len(window.batchWall) == 0 {
+			if *traceCompareBatchByBlock {
+				window.firstBlock = blockNumber
+			} else {
+				window.firstBlock = ops[0].block
+			}
+		}
+		if *traceCompareBatchByBlock {
+			window.lastBlock = blockNumber
+		} else {
+			window.lastBlock = ops[len(ops)-1].block
+		}
 		for _, op := range ops {
 			window.counts.add(op.operation)
 			totalCounts.add(op.operation)
@@ -830,7 +1058,7 @@ func TestTrieTraceCompare(t *testing.T) {
 		writeStart := time.Now()
 		if nodes != nil && lastRoot != previousRoot {
 			stateSet := triedb.NewStateSet()
-			if err := trieDB.Update(lastRoot, previousRoot, uint64(batchNumber), trienode.NewWithNodeSet(nodes), stateSet); err != nil {
+			if err := trieDB.Update(lastRoot, previousRoot, rec.Blocks+uint64(batchNumber), trienode.NewWithNodeSet(nodes), stateSet); err != nil {
 				t.Fatalf("batch %d trie database update: %v", batchNumber, err)
 			}
 			if err := trieDB.Commit(lastRoot, false); err != nil {
@@ -854,6 +1082,13 @@ func TestTrieTraceCompare(t *testing.T) {
 		}
 		window.batchWall = append(window.batchWall, time.Since(batchStart))
 
+		if batchNumber == 64 && os.Getenv("JOINT_KILL_TEST") == "1" {
+			fmt.Printf("INTERRUPT_AFTER_COMMIT block=%d\n", blockNumber)
+			proc, e := os.FindProcess(os.Getpid())
+			mustOK(t, e)
+			mustOK(t, proc.Kill())
+			panic("kill failed")
+		}
 		if batchNumber%int64(*traceCompareMetricsBatches) == 0 || reachedBoundary {
 			flushWindow(batchNumber)
 		}
@@ -861,11 +1096,12 @@ func TestTrieTraceCompare(t *testing.T) {
 			break
 		}
 	}
+	rec.save(t, j, *traceCompareBaseDir, lastRoot.Bytes(), scan)
 	if selection.endBlock > 0 && !selection.reachedEndBlock {
 		t.Fatalf("trace ended at block %d before requested end block %d", selection.lastBlock, selection.endBlock)
 	}
 	actualBlockCount := uint64(0)
-	if selection.endBlock >= selection.firstBlock && selection.firstBlock > 0 {
+	if selection.endBlock >= selection.firstBlock && selection.started {
 		actualBlockCount = selection.endBlock - selection.firstBlock + 1
 	}
 	average := func(total, count int64) float64 {
@@ -880,6 +1116,32 @@ func TestTrieTraceCompare(t *testing.T) {
 		"delete": average(totalTiming.DeleteNanos, totalTiming.Deletes),
 	}
 
+	replayElapsed := time.Since(started)
+	var finalStorage map[string]any
+	if *traceCompareExpectedRoot != "" && lastRoot.Hex() != *traceCompareExpectedRoot {
+		t.Fatalf("final root mismatch: have %s want %s", lastRoot.Hex(), *traceCompareExpectedRoot)
+	}
+	if *traceCompareFinalStorage {
+		if engine != "mpt" {
+			t.Fatal("final storage export currently supports MPT only")
+		}
+		diffs, buffered, _ := trieDB.Size()
+		if diffs != 0 || buffered != 0 {
+			t.Fatalf("final state not fully persisted: diffs=%v buffer=%v", diffs, buffered)
+		}
+		if err := trieDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := ldb.Close(); err != nil {
+			t.Fatal(err)
+		}
+		storageClosed = true
+		var err error
+		finalStorage, err = replayFinalStorage(stateDir, resultsDir, lastRoot)
+		if err != nil {
+			t.Fatalf("final storage measurement: %v", err)
+		}
+	}
 	summary := map[string]any{
 		"status":              "completed",
 		"finished_at":         time.Now().Format(time.RFC3339),
@@ -902,6 +1164,8 @@ func TestTrieTraceCompare(t *testing.T) {
 		"timing_average_ns":   timingAverageNanos,
 		"measured_ops_per_s":  float64(totalCounts.total()) / (totalOps + totalRoot + totalWrite).Seconds(),
 		"last_root":           lastRoot.Hex(),
+		"replay_elapsed_ms":   float64(replayElapsed) / float64(time.Millisecond),
+		"final_storage":       finalStorage,
 		"state_bytes":         func() int64 { size, _ := GetDirSize(stateDir); return size }(),
 	}
 	if err := writeTraceCompareJSON(filepath.Join(resultsDir, "summary.json"), summary); err != nil {
@@ -911,4 +1175,204 @@ func TestTrieTraceCompare(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Printf("[TRACE_COMPARE:%s] DONE ops=%d batches=%d root=%s elapsed=%s\n", engine, totalCounts.total(), totalBatches, lastRoot.Hex(), time.Since(started))
+}
+
+// Final measurements run after replay timing has stopped. They preserve state_db.
+type replayDiskSize struct {
+	FileBytes      int64 `json:"file_bytes"`
+	AllocatedBytes int64 `json:"allocated_bytes"`
+	TableBytes     int64 `json:"table_file_bytes"`
+	Files          int64 `json:"files"`
+}
+
+func replayMeasureDir(path string) (replayDiskSize, error) {
+	var result replayDiskSize
+	err := filepath.Walk(path, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			// LevelDB background compaction can remove a table between
+			// ReadDir and Lstat. The vanished table is no longer part of
+			// the directory size and must not abort the replay.
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if info.IsDir() {
+			return nil
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("nonregular database file: %s", p)
+		}
+		result.Files++
+		result.FileBytes += info.Size()
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			result.AllocatedBytes += st.Blocks * 512
+		}
+		if ext := filepath.Ext(p); ext == ".ldb" || ext == ".sst" {
+			result.TableBytes += info.Size()
+		}
+		return nil
+	})
+	return result, err
+}
+
+func replayFinalStorage(stateDir, resultsDir string, root common.Hash) (map[string]any, error) {
+	started := time.Now()
+	report := map[string]any{"status": "running", "root": root.Hex(), "started_at": time.Now().UTC().Format(time.RFC3339)}
+	if err := writeTraceCompareJSON(filepath.Join(resultsDir, "final_storage.json"), report); err != nil {
+		return nil, err
+	}
+	before, err := replayMeasureDir(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	report["before_final_compaction"] = before
+	writable, err := leveldb.New(stateDir, 512, 256, "replay-final-compact", false)
+	if err != nil {
+		return nil, err
+	}
+	compactStart := time.Now()
+	compactErr := writable.Compact(nil, nil)
+	closeErr := writable.Close()
+	if compactErr != nil {
+		return nil, compactErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	report["final_compaction_ms"] = float64(time.Since(compactStart)) / float64(time.Millisecond)
+	after, err := replayMeasureDir(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	report["after_final_compaction"] = after
+	fmt.Printf("[FINAL_STORAGE] compacted before=%d after=%d; reopening final root\n", before.FileBytes, after.FileBytes)
+
+	db, err := leveldb.New(stateDir, 512, 256, "replay-final-readonly", true)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	config := core.DefaultCacheConfigWithScheme(rawdb.PathScheme).TriedbConfig(false)
+	config.PathDB.ReadOnly = true
+	treeDB := triedb.NewDatabase(rawdb.NewDatabase(db), config)
+	defer treeDB.Close()
+	reopened, err := trie.New(trie.TrieID(root), treeDB)
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := reopened.NodeIterator(nil)
+	if err != nil {
+		return nil, err
+	}
+	exportPath := filepath.Join(resultsDir, "final_state.kv.gz")
+	file, err := os.OpenFile(exportPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	compressed, err := gzip.NewWriterLevel(file, gzip.BestSpeed)
+	if err != nil {
+		return nil, err
+	}
+	defer compressed.Close()
+	writer := bufio.NewWriterSize(compressed, 4*1024*1024)
+	if _, err := writer.Write([]byte("ASCTKV01")); err != nil {
+		return nil, err
+	}
+	checksum := sha256.New()
+	var nodeCount, storedNodes, encodedBytes, leaves, keyBytes, valueBytes int64
+	var previous []byte
+	scanStart := time.Now()
+	for nodes.Next(true) {
+		nodeCount++
+		if blob := nodes.NodeBlob(); len(blob) > 0 {
+			storedNodes++
+			encodedBytes += int64(len(blob))
+		}
+		if !nodes.Leaf() {
+			continue
+		}
+		key, value := nodes.LeafKey(), nodes.LeafBlob()
+		if leaves > 0 && bytes.Compare(previous, key) >= 0 {
+			return nil, fmt.Errorf("leaf keys are not strictly increasing")
+		}
+		previous = append(previous[:0], key...)
+		var lengths [16]byte
+		binary.BigEndian.PutUint64(lengths[:8], uint64(len(key)))
+		binary.BigEndian.PutUint64(lengths[8:], uint64(len(value)))
+		for _, part := range [][]byte{lengths[:], key, value} {
+			if _, err := writer.Write(part); err != nil {
+				return nil, err
+			}
+			checksum.Write(part)
+		}
+		leaves++
+		keyBytes += int64(len(key))
+		valueBytes += int64(len(value))
+		if leaves%1000000 == 0 {
+			fmt.Printf("[FINAL_STORAGE] exported_leaves=%d nodes=%d\n", leaves, nodeCount)
+		}
+	}
+	if err := nodes.Error(); err != nil {
+		return nil, err
+	}
+	if err := writer.Flush(); err != nil {
+		return nil, err
+	}
+	if err := compressed.Close(); err != nil {
+		return nil, err
+	}
+	if err := file.Sync(); err != nil {
+		return nil, err
+	}
+	if err := file.Close(); err != nil {
+		return nil, err
+	}
+	report["reachable_tree"] = map[string]any{
+		"iterator_nodes": nodeCount, "stored_nodes": storedNodes, "stored_node_encoding_bytes": encodedBytes,
+		"leaves": leaves, "key_bytes": keyBytes, "value_bytes": valueBytes,
+		"sorted_key_value_sha256": hex.EncodeToString(checksum.Sum(nil)),
+		"scan_and_export_ms":      float64(time.Since(scanStart)) / float64(time.Millisecond),
+		"export_path":             exportPath, "export_format": "gzip: ASCTKV01 then repeated uint64be key length, uint64be value length, key, value; digest excludes magic",
+	}
+	// Validate the saved stream independently of the trie iterator and gzip writer.
+	readFile, err := os.Open(exportPath)
+	if err != nil {
+		return nil, err
+	}
+	defer readFile.Close()
+	gz, err := gzip.NewReader(readFile)
+	if err != nil {
+		return nil, err
+	}
+	var magic [8]byte
+	if _, err := io.ReadFull(gz, magic[:]); err != nil {
+		gz.Close()
+		return nil, err
+	}
+	if string(magic[:]) != "ASCTKV01" {
+		gz.Close()
+		return nil, fmt.Errorf("invalid export magic")
+	}
+	reread := sha256.New()
+	if _, err := io.Copy(reread, gz); err != nil {
+		gz.Close()
+		return nil, err
+	}
+	if err := gz.Close(); err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(checksum.Sum(nil), reread.Sum(nil)) {
+		return nil, fmt.Errorf("export checksum mismatch")
+	}
+	report["export_verified"] = true
+	report["root_reopened_and_fully_traversed"] = true
+	report["status"] = "completed"
+	report["finished_at"] = time.Now().UTC().Format(time.RFC3339)
+	report["total_ms"] = float64(time.Since(started)) / float64(time.Millisecond)
+	if err := writeTraceCompareJSON(filepath.Join(resultsDir, "final_storage.json"), report); err != nil {
+		return nil, err
+	}
+	return report, nil
 }

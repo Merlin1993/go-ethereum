@@ -88,6 +88,10 @@ func (h mptHotLayer) PendingProofStats() (buckets, proofBytes int64) {
 	return h.trie.PendingProofStats()
 }
 
+func (h mptHotLayer) ColdMutationStats() (writes, deletes, payloadIONanos int64) {
+	return h.trie.ColdMutationStats()
+}
+
 func (h mptHotLayer) WorkingTrieOpenStats() (count, nanos int64) {
 	return h.trie.WorkingTrieOpenStats()
 }
@@ -124,5 +128,16 @@ func init() {
 			return nil, err
 		}
 		return mptHotLayer{trie: trie}, nil
+	}
+}
+
+func (h mptHotLayer) PendingNonmemberProbes() int64 { return h.trie.PendingNonmemberProbes() }
+func (h mptHotLayer) RestoreTrial(root, schedule []byte, version uint64, hot int64) error {
+	return h.trie.RestoreTrial(root, schedule, version, hot)
+}
+func (h mptHotLayer) TrialSchedule() ([]byte, uint64, int64) { return h.trie.TrialSchedule() }
+func (h mptHotLayer) TrialEach(fn func([]byte, []byte) bool) {
+	for i := 0; i < 256; i++ {
+		h.trie.ForEachPrefix([]byte{byte(i)}, 8, fn)
 	}
 }

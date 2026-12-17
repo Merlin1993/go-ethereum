@@ -241,10 +241,14 @@ func TestMPTDuplicateArchivedKeyCounter(t *testing.T) {
 	if _, err := tr.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	// Blind rewrite: no read first, so the archived v1 copy survives.
-	if err := tr.Put(key, []byte("v2")); err != nil {
+	// Construct a legacy duplicate without using the corrected public Put.
+	if err := tr.ensureHotLocked(); err != nil {
 		t.Fatal(err)
 	}
+	if err := tr.hot.Update(key, []byte("v2")); err != nil {
+		t.Fatal(err)
+	}
+	tr.markDirtyLocked()
 	if _, err := tr.Commit(); err != nil {
 		t.Fatal(err)
 	}
