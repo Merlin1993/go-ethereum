@@ -20,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -42,7 +41,7 @@ var (
 	traceCompareFinalStorage      = flag.Bool("traceCompareFinalStorage", false, "Close, compact, reopen, traverse and export the final MPT")
 	traceCompareExpectedRoot      = flag.String("traceCompareExpectedRoot", "", "Expected final MPT root, checked before final storage measurement")
 	traceCompareInputDir          = flag.String("traceCompareInputDir", "", "Directory containing state_access_trace_*.csv.gz files")
-	traceCompareCompactPerWindow  = flag.Bool("traceCompareCompactPerWindow", true, "Run a full LevelDB compaction at each metrics-window boundary, BEFORE measuring State_Bytes, so storage reflects live data only; mirrors the AMT arm's traceStressCompactPerWindow for a same-protocol comparison")
+	traceCompareCompactPerWindow  = flag.Bool("traceCompareCompactPerWindow", true, "Flush every metrics window and compact every 32 windows plus the run end. Directory sizes are sampled immediately after return.")
 	traceCompareEngine            = flag.String("traceCompareEngine", "mpt", "Comparison engine: mpt or verkle")
 	traceCompareBaseDir           = flag.String("traceCompareBaseDir", "", "Fresh output directory for TestTrieTraceCompare")
 	traceCompareOps               = flag.Int64("traceCompareOps", 100000000, "Number of ordered trace operations")
@@ -722,9 +721,9 @@ func TestTrieTraceCompare(t *testing.T) {
 		t.Fatal("joint driver expects 16384-block windows, durable flush and block mode")
 	}
 	j := openJoint(t, *traceCompareInputDir, *traceCompareStartBlock, *traceCompareEndBlock)
+	rec := readState(t, j, engine, 0)
 	var err error
 	resumePaths(t, *traceCompareBaseDir, "state_db")
-	rec := readState(t, j, "mpt", 0)
 	ldb, err := leveldb.New(stateDir, 512, 256, "trace-compare", false)
 	if err != nil {
 		t.Fatal(err)
@@ -754,7 +753,7 @@ func TestTrieTraceCompare(t *testing.T) {
 	}()
 
 	lastRoot := types.EmptyRootHash
-	if rec.Blocks > 0 {
+	if os.Getenv("JOINT_RESUME") != "" {
 		got, e := diskDB.Get(lastRootKey)
 		mustOK(t, e)
 		if !bytes.Equal(got, rec.Root) {
@@ -777,6 +776,7 @@ func TestTrieTraceCompare(t *testing.T) {
 	}
 
 	metadata := map[string]any{
+		"joint_run":    rec.Run,
 		"generated_at": time.Now().Format(time.RFC3339),
 		"engine":       engine,
 		"input_dir":    *traceCompareInputDir,
@@ -866,7 +866,9 @@ func TestTrieTraceCompare(t *testing.T) {
 	}
 	rec.verify(t, scan)
 	flushWindow := func(batchNumber int64) {
-		manual := *traceCompareCompactPerWindow && doCompact(window.lastBlock)
+		inputDigest := j.digest()
+		mustOK(t, rec.Run.CheckInput(window.lastBlock, inputDigest))
+		manual := *traceCompareCompactPerWindow && rec.Run.Compact(window.lastBlock)
 		measured := window.operations + window.root + window.dbWrite
 		opsPerSec := float64(window.counts.total()) / measured.Seconds()
 		var mem runtime.MemStats
@@ -926,7 +928,7 @@ func TestTrieTraceCompare(t *testing.T) {
 			strconv.FormatInt(diskSize, 10), strconv.FormatUint(rss, 10), strconv.FormatUint(mem.HeapAlloc, 10),
 			strconv.FormatInt(counter.written.Load(), 10), strconv.FormatInt(int64(buffered), 10), strconv.FormatInt(int64(diffs), 10), strconv.FormatInt(beforeCompact.FileBytes, 10), traceCompareMS(compactDuration),
 		}
-		row = append(row, strconv.FormatBool(manual), j.digest(), strconv.FormatFloat(float64(compactDuration)/1e6, 'f', 3, 64), fmt.Sprintf("%x", lastRoot))
+		row = append(row, strconv.FormatBool(manual), inputDigest, strconv.FormatFloat(float64(compactDuration)/1e6, 'f', 3, 64), fmt.Sprintf("%x", lastRoot))
 		if err := metrics.Write(row); err != nil {
 			t.Fatal(err)
 		}
@@ -1207,9 +1209,7 @@ func replayMeasureDir(path string) (replayDiskSize, error) {
 		}
 		result.Files++
 		result.FileBytes += info.Size()
-		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			result.AllocatedBytes += st.Blocks * 512
-		}
+		result.addAllocated(info)
 		if ext := filepath.Ext(p); ext == ".ldb" || ext == ".sst" {
 			result.TableBytes += info.Size()
 		}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/internal/jointreplay"
 	"github.com/ethereum/go-ethereum/trie/utils"
 	"hash"
 	"io"
@@ -137,11 +138,12 @@ func (j *jointInput) digest() string {
 	j.window.Reset()
 	return v
 }
-func doCompact(height uint64) bool { return (height+1)%524288 == 0 || height == 9999999 }
+
 func TestXatuCompactHeights(t *testing.T) {
+	run := jointreplay.Run{First: 0, Last: 9999999}
 	count := 0
 	for h := uint64(0); h < 10000000; h++ {
-		if doCompact(h) {
+		if run.Compact(h) {
 			count++
 			if h != 9999999 && h != uint64(count*524288-1) {
 				t.Fatal(h)

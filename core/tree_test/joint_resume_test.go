@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/internal/jointreplay"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 )
 
 type resumeRecord struct {
+	Run                      jointreplay.Run
 	Engine                   string
 	Next, Blocks, Ops, Depth uint64
 	Root                     []byte
@@ -35,14 +37,20 @@ func readState(t *testing.T, j *jointInput, engine string, depth uint64) *resume
 	dir := os.Getenv("JOINT_RESUME")
 	p := &resumeRecord{Engine: engine, Depth: depth}
 	if dir == "" {
+		var err error
+		p.Run, err = jointreplay.Open("traceCompare", j.meta.First, *traceCompareEndBlock, 0, nil)
+		mustOK(t, err)
 		return p
 	}
 	d, e := os.ReadFile(filepath.Join(dir, "checkpoint.json"))
 	mustOK(t, e)
+	p = new(resumeRecord)
 	mustOK(t, json.Unmarshal(d, p))
 	if p.Engine != engine || depth != p.Depth || p.Next != j.meta.First || len(p.Root) != 32 {
 		t.Fatal("checkpoint configuration mismatch")
 	}
+	p.Run, e = jointreplay.Open("traceCompare", j.meta.First, *traceCompareEndBlock, p.Blocks, &p.Run)
+	mustOK(t, e)
 	f, e := os.Open(filepath.Join(dir, "accounts.bin"))
 	mustOK(t, e)
 	defer f.Close()

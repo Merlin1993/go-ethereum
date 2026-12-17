@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethdb"
 	"github.com/ethereum/go-ethereum/ethdb/leveldb"
@@ -69,7 +70,7 @@ var (
 	traceStressPathCleanCacheMB           = flag.Int("traceStressPathCleanCacheMB", 64, "pathdb clean cache size in MiB")
 	traceStressPathWriteBufferMB          = flag.Int("traceStressPathWriteBufferMB", 256, "pathdb dirty write buffer size in MiB (larger = fewer, fatter flushes)")
 	traceStressPathFlushEveryBatches      = flag.Int("traceStressPathFlushEveryBatches", 0, "Force a pathdb flush to disk every N commits; 0 lets pathdb decide")
-	traceStressCompactPerWindow           = flag.Bool("traceStressCompactPerWindow", true, "Run a full LevelDB compaction at each metrics-window boundary, BEFORE measuring State_Bytes, so storage reflects live data only (dead bytes reclaimed); compaction time lands in its own column, never in business timing")
+	traceStressCompactPerWindow           = flag.Bool("traceStressCompactPerWindow", true, "Flush every metrics window and compact every 32 windows plus the run end. Directory sizes are sampled immediately after return.")
 	traceStressSplitArchiveDB             = flag.Bool("traceStressSplitArchiveDB", false, "Store MPTA archive payloads in archive_db and all other records in state_db; report both physical directory sizes per window")
 	traceStressCuckooBuckets              = flag.Int("traceStressCuckooBuckets", 32, "Archive cuckoo filter bucket count")
 	traceStressCuckooSlots                = flag.Int("traceStressCuckooSlots", 4, "Archive cuckoo filter slots per bucket")
@@ -1266,7 +1267,9 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		stemCacheMBMetadata = "not_applicable"
 		stemActivationMetadata = "not_applicable"
 	}
+	rec := readState(t, j, "amt", uint64(*traceStressShardDepthBits))
 	metadata := map[string]any{
+		"joint_run":                 rec.Run,
 		"generated_at":              time.Now().Format(time.RFC3339),
 		"base_dir":                  *traceStressBaseDir,
 		"input_dir":                 *traceStressInputDir,
@@ -1355,7 +1358,6 @@ func TestArchiveStemTraceStress(t *testing.T) {
 	}
 
 	resumePaths(t, *traceStressBaseDir, "state_db", "archive_db")
-	rec := readState(t, j, "amt", uint64(*traceStressShardDepthBits))
 	db, err := leveldb.New(stateDir, 512, 256, "trace-stress", false)
 	if err != nil {
 		t.Fatal(err)
@@ -1430,8 +1432,14 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		TrialEach(func([]byte, []byte) bool)
 		PendingNonmemberProbes() int64
 	})
-	if rec.Blocks > 0 {
-		mustOK(t, arm.RestoreTrial(rec.Root, rec.Schedule, rec.Version, rec.Hot))
+	if os.Getenv("JOINT_RESUME") != "" {
+		// The hot-layer API returns nil for an empty trie. The checkpoint
+		// pads that to zero, while pathdb indexes the canonical empty root.
+		root := rec.Root
+		if rec.Hot == 0 && common.BytesToHash(root) == (common.Hash{}) {
+			root = types.EmptyRootHash.Bytes()
+		}
+		mustOK(t, arm.RestoreTrial(root, rec.Schedule, rec.Version, rec.Hot))
 		rec.verify(t, arm.TrialEach)
 	}
 	var stemTrie *StemTrie
@@ -1467,7 +1475,7 @@ func TestArchiveStemTraceStress(t *testing.T) {
 	var expectedValues map[string]string
 	if *traceStressCheckValues {
 		expectedValues = make(map[string]string)
-		if rec.Blocks > 0 {
+		if os.Getenv("JOINT_RESUME") != "" {
 			arm.TrialEach(func(k, v []byte) bool { expectedValues[string(k)] = string(v); return true })
 		}
 		get, put, del := getValue, putValue, deleteValue
@@ -1684,7 +1692,9 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		return full, archive
 	}
 	flushWindow := func(batchNumber int64) {
-		manual := *traceStressCompactPerWindow && doCompact(window.lastBlock)
+		inputDigest := j.digest()
+		mustOK(t, rec.Run.CheckInput(window.lastBlock, inputDigest))
+		manual := *traceStressCompactPerWindow && rec.Run.Compact(window.lastBlock)
 		currentBucketIO := CurrentMPTBucketReadIOStats()
 		window.bucketIO = currentBucketIO.Sub(prevBucketIO)
 		prevBucketIO = currentBucketIO
@@ -1939,7 +1949,7 @@ func TestArchiveStemTraceStress(t *testing.T) {
 			previousWork = work
 		}
 		row = append(row, strconv.FormatInt(beforeFull+beforeArchive, 10), strconv.FormatInt(beforeFull, 10), strconv.FormatInt(beforeArchive, 10),
-			strconv.FormatBool(manual), j.digest(), strconv.FormatFloat(float64(compactDuration)/1e6, 'f', 3, 64), fmt.Sprintf("%x", lastRoot))
+			strconv.FormatBool(manual), inputDigest, strconv.FormatFloat(float64(compactDuration)/1e6, 'f', 3, 64), fmt.Sprintf("%x", lastRoot))
 		if err := metrics.Write(row); err != nil {
 			t.Fatal(err)
 		}
