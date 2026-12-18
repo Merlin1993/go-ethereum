@@ -237,7 +237,13 @@ func (t *Trie) insert(n node, prefix, key []byte, value node, epoch byte) (bool,
 		if err != nil {
 			return false, nil, err
 		}
-		branch.refreshAgg(int(n.Key[matchlen]))
+		// A split immediately above the old child must inherit the stored
+		// summary even if no earlier read has resolved its hash.
+		if len(oldSuffix) == 0 {
+			branch.setAgg(int(n.Key[matchlen]), n.Agg)
+		} else {
+			branch.refreshAgg(int(n.Key[matchlen]))
+		}
 		branch.refreshAgg(int(key[matchlen]))
 		if matchlen == 0 {
 			branch.Stubs = n.Stubs
