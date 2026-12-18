@@ -30,6 +30,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethdb"
 	"github.com/ethereum/go-ethereum/ethdb/leveldb"
+	"github.com/ethereum/go-ethereum/internal/jointreplay"
 	"github.com/ethereum/go-ethereum/trie"
 	"github.com/ethereum/go-ethereum/trie/trienode"
 	trieutils "github.com/ethereum/go-ethereum/trie/utils"
@@ -42,6 +43,7 @@ var (
 	traceCompareExpectedRoot      = flag.String("traceCompareExpectedRoot", "", "Expected final MPT root, checked before final storage measurement")
 	traceCompareInputDir          = flag.String("traceCompareInputDir", "", "Directory containing state_access_trace_*.csv.gz files")
 	traceCompareCompactPerWindow  = flag.Bool("traceCompareCompactPerWindow", true, "Flush every metrics window and compact every 32 windows plus the run end. Directory sizes are sampled immediately after return.")
+	traceCompareBlockCache        = flag.Bool("traceCompareBlockCache", false, "buffer reads and merge updates per block")
 	traceCompareEngine            = flag.String("traceCompareEngine", "mpt", "Comparison engine: mpt or verkle")
 	traceCompareBaseDir           = flag.String("traceCompareBaseDir", "", "Fresh output directory for TestTrieTraceCompare")
 	traceCompareOps               = flag.Int64("traceCompareOps", 100000000, "Number of ordered trace operations")
@@ -400,15 +402,17 @@ func (s *traceCompareSelection) collectBlock(reader *traceCompareReader) (uint64
 }
 
 type traceCompareWindow struct {
-	counts     traceCompareCounts
-	parse      time.Duration
-	operations time.Duration
-	root       time.Duration
-	dbWrite    time.Duration
-	batchWall  []time.Duration
-	firstBlock uint64
-	lastBlock  uint64
-	timing     traceCompareTimingStats
+	blockHits, blockWrites int64
+	blockUpdate            time.Duration
+	counts                 traceCompareCounts
+	parse                  time.Duration
+	operations             time.Duration
+	root                   time.Duration
+	dbWrite                time.Duration
+	batchWall              []time.Duration
+	firstBlock             uint64
+	lastBlock              uint64
+	timing                 traceCompareTimingStats
 }
 
 type traceCompareTimingStats struct {
@@ -776,6 +780,7 @@ func TestTrieTraceCompare(t *testing.T) {
 	}
 
 	metadata := map[string]any{
+		"block_cache":  *traceCompareBlockCache,
 		"joint_run":    rec.Run,
 		"generated_at": time.Now().Format(time.RFC3339),
 		"engine":       engine,
@@ -826,7 +831,7 @@ func TestTrieTraceCompare(t *testing.T) {
 		"State_Bytes", "RSS_Bytes", "Heap_Bytes",
 		"Path_Written_Bytes", "Path_Buffered_Bytes", "Path_Diff_Bytes", "Before_Compact_State_Bytes", "Compact_ms",
 	}
-	header = append(header, "Manual_Compact", "Input_SHA256", "Manual_Compact_ms", "Window_Root")
+	header = append(header, "Manual_Compact", "Input_SHA256", "Manual_Compact_ms", "Window_Root", "Block_Cache_Read_Hits", "Applied_Hot_Updates", "Block_Update_ms")
 	if err := metrics.Write(header); err != nil {
 		t.Fatal(err)
 	}
@@ -928,7 +933,7 @@ func TestTrieTraceCompare(t *testing.T) {
 			strconv.FormatInt(diskSize, 10), strconv.FormatUint(rss, 10), strconv.FormatUint(mem.HeapAlloc, 10),
 			strconv.FormatInt(counter.written.Load(), 10), strconv.FormatInt(int64(buffered), 10), strconv.FormatInt(int64(diffs), 10), strconv.FormatInt(beforeCompact.FileBytes, 10), traceCompareMS(compactDuration),
 		}
-		row = append(row, strconv.FormatBool(manual), inputDigest, strconv.FormatFloat(float64(compactDuration)/1e6, 'f', 3, 64), fmt.Sprintf("%x", lastRoot))
+		row = append(row, strconv.FormatBool(manual), inputDigest, strconv.FormatFloat(float64(compactDuration)/1e6, 'f', 3, 64), fmt.Sprintf("%x", lastRoot), strconv.FormatInt(window.blockHits, 10), strconv.FormatInt(window.blockWrites, 10), traceCompareMS(window.blockUpdate))
 		if err := metrics.Write(row); err != nil {
 			t.Fatal(err)
 		}
@@ -941,6 +946,10 @@ func TestTrieTraceCompare(t *testing.T) {
 		window = traceCompareWindow{}
 	}
 
+	var cache jointreplay.Block
+	if *traceCompareBlockCache && (engine != "mpt" || !*traceCompareBatchByBlock) {
+		t.Fatal("block cache requires the block-aligned MPT")
+	}
 	for batchNumber := int64(1); ; batchNumber++ {
 		parseStart := time.Now()
 		remaining := *traceCompareOps - totalCounts.total()
@@ -1000,6 +1009,17 @@ func TestTrieTraceCompare(t *testing.T) {
 		opStart := time.Now()
 		executeGet := func(op traceCompareOp) error {
 			if engine == "mpt" {
+				if *traceCompareBlockCache {
+					if _, ok := cache.Lookup(op.key); ok {
+						cache.Hits++
+						return nil
+					}
+					v, err := mpt.Get(op.key)
+					if err == nil {
+						cache.Store(op.key, bytes.Clone(v), false)
+					}
+					return err
+				}
 				_, err := mpt.Get(op.key)
 				return err
 			}
@@ -1008,12 +1028,20 @@ func TestTrieTraceCompare(t *testing.T) {
 		}
 		executePut := func(op traceCompareOp) error {
 			if engine == "mpt" {
+				if *traceCompareBlockCache {
+					cache.Store(op.key, bytes.Clone(op.value), true)
+					return nil
+				}
 				return mpt.Update(op.key, op.value)
 			}
 			return verkle.UpdateRaw(op.key, op.value)
 		}
 		executeDelete := func(op traceCompareOp) error {
 			if engine == "mpt" {
+				if *traceCompareBlockCache {
+					cache.Store(op.key, nil, true)
+					return nil
+				}
 				return mpt.Delete(op.key)
 			}
 			return verkle.DeleteRaw(op.key)
@@ -1044,8 +1072,24 @@ func TestTrieTraceCompare(t *testing.T) {
 			}
 			executedOperations++
 		}
-		window.operations += time.Since(opStart)
-		totalOps += time.Since(opStart)
+		if *traceCompareBlockCache {
+			start := time.Now()
+			if err := cache.Flush(func(key, value []byte) error {
+				if len(value) == 0 {
+					return mpt.Delete(key)
+				}
+				return mpt.Update(key, value)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			window.blockHits += cache.Hits
+			window.blockWrites += int64(cache.Len())
+			cache.Reset()
+			window.blockUpdate += time.Since(start)
+		}
+		opDuration := time.Since(opStart)
+		window.operations += opDuration
+		totalOps += opDuration
 
 		rootStart := time.Now()
 		previousRoot := lastRoot

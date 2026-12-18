@@ -319,47 +319,50 @@ func (c traceStressCounts) total() int64 {
 }
 
 type traceStressWindow struct {
-	counts                        traceStressCounts
-	gets, puts, deletes           int64
-	parse, operations             time.Duration
-	workingTrieOpens              int64
-	workingTrieOpen               time.Duration // successful opens inside counted operations/final commit only
-	prune, commit, write          time.Duration
-	intermediate                  time.Duration // intermediate-root commit (archive maintenance)
-	intermediateWrite             time.Duration // intermediate batch write (archive maintenance)
-	finalCommitPhase              [4]int64      // hx/stage/tdbCommit/archiveLoop nanos of the FINAL commit only
-	stagedPruneBytes              int64         // staged hot-node bytes of the intermediate commit
-	stagedOpsBytes                int64         // staged hot-node bytes of the final commit
-	pruneDiag                     [4]int64      // extracted/resolved/extractNanos/mountNanos, window diff
-	coldMaintenance               time.Duration
-	batchWall                     []time.Duration
-	pruneWall                     []time.Duration // per-batch Sharded-Pruning durations; batches that pruned only
-	comparativeBatchWall          []time.Duration
-	firstBlock, lastBlock         uint64
-	stemHits, stemMisses          int64
-	stemEvictions                 int64
-	rawBatchOps, rawBatchBytes    int64
-	mptDiag                       [10]int64 // staged hotNode/aggregate/archive/flat/index/stubMeta bytes, node-cache gets/hits, stubmeta fetches/fetch-bytes
-	access                        traceStressAccessStats
-	accessSample                  time.Duration
-	classificationFilter          traceStressFilterStats
-	proofRedemptions              int64                // read-activation redemptions in this window
-	proofBytes                    int64                // total redemption-proof bytes in this window
-	proofBlocks                   []int64              // completed per-block proof totals in this window
-	proofCounts                   []int64              // completed per-block resurrection counts in this window
-	proofVerifyCount              int64                // sampled full-node verification audits in this window
-	proofVerify                   time.Duration        // sampled audit latency in this window
-	bucketIO                      MPTBucketReadIOStats // KV Gets for executed MPT Get probes only
-	blockRedemptionsAll           []int64              // exact: every source block, including zeroes
-	blockUniqueProofBytesAll      []int64              // one proof per distinct redeemed bucket per block
-	blockRedemptionsPositive      []int64              // exact: blocks with at least one redemption
-	blockUniqueProofBytesPositive []int64
-	blockUniqueBucketsTotal       int64
-	proofSizes                    []int64         // exact single-proof size histogram drained at window close (E2 v6)
-	proofLatencies                []time.Duration // exact single-proof promotion latency histogram (E2 v6)
-	filterProbeLatencies          []time.Duration // exact per-cuckoo-lookup latency histogram (E2 v6)
-	bucketOccupancy               []int64         // archive-bucket entry-count snapshot taken at window close (E2 v6)
-	bucketEmpty                   int64           // archive buckets with zero entries at window close (E2 v6)
+	blockHits, blockWrites                int64
+	blockUpdate                           time.Duration
+	counts                                traceStressCounts
+	gets, puts, deletes                   int64
+	parse, operations                     time.Duration
+	workingTrieOpens                      int64
+	workingTrieOpen                       time.Duration // successful opens inside counted operations/final commit only
+	prune, commit, write                  time.Duration
+	intermediate                          time.Duration // intermediate-root commit (archive maintenance)
+	intermediateWrite                     time.Duration // intermediate batch write (archive maintenance)
+	finalCommitPhase                      [4]int64      // hx/stage/tdbCommit/archiveLoop nanos of the FINAL commit only
+	stagedPruneBytes                      int64         // staged hot-node bytes of the intermediate commit
+	stagedOpsBytes                        int64         // staged hot-node bytes of the final commit
+	pruneDiag                             [4]int64      // extracted/resolved/extractNanos/mountNanos, window diff
+	coldMaintenance                       time.Duration
+	batchWall                             []time.Duration
+	pruneWall                             []time.Duration // per-batch Sharded-Pruning durations; batches that pruned only
+	comparativeBatchWall                  []time.Duration
+	firstBlock, lastBlock                 uint64
+	stemHits, stemMisses                  int64
+	stemEvictions                         int64
+	rawBatchOps, rawBatchBytes            int64
+	mptDiag                               [10]int64 // staged hotNode/aggregate/archive/flat/index/stubMeta bytes, node-cache gets/hits, stubmeta fetches/fetch-bytes
+	access                                traceStressAccessStats
+	accessSample                          time.Duration
+	classificationFilter                  traceStressFilterStats
+	proofRedemptions                      int64 // read-activation redemptions in this window
+	proofBytes                            int64 // legacy redemption bytes including stub metadata
+	resurrectionBytes, falsePositiveBytes int64
+	proofBlocks                           []int64              // completed per-block proof totals in this window
+	proofCounts                           []int64              // completed per-block resurrection counts in this window
+	proofVerifyCount                      int64                // sampled full-node verification audits in this window
+	proofVerify                           time.Duration        // sampled audit latency in this window
+	bucketIO                              MPTBucketReadIOStats // KV Gets for executed MPT Get probes only
+	blockRedemptionsAll                   []int64              // exact: every source block, including zeroes
+	blockUniqueProofBytesAll              []int64              // one proof per distinct redeemed bucket per block
+	blockRedemptionsPositive              []int64              // exact: blocks with at least one redemption
+	blockUniqueProofBytesPositive         []int64
+	blockUniqueBucketsTotal               int64
+	proofSizes                            []int64         // exact single-proof size histogram drained at window close (E2 v6)
+	proofLatencies                        []time.Duration // exact single-proof promotion latency histogram (E2 v6)
+	filterProbeLatencies                  []time.Duration // exact per-cuckoo-lookup latency histogram (E2 v6)
+	bucketOccupancy                       []int64         // archive-bucket entry-count snapshot taken at window close (E2 v6)
+	bucketEmpty                           int64           // archive buckets with zero entries at window close (E2 v6)
 }
 
 type traceStressFilterStats struct {
@@ -670,6 +673,19 @@ type TraceHotTrieSpec struct {
 // Adapters translate "key absent" into ErrNodeNotFound, the sentinel the
 // workload treats as a miss.
 var TraceHotTrieNew func(spec TraceHotTrieSpec) (TraceHotTrie, error)
+
+// Optional short-segment experiment registered by the external mpt adapter.
+type ArchiveExperiment interface {
+	Begin(*testing.T, uint64)
+	Read([]byte, []byte, error)
+	End(*testing.T, []byte, int, time.Duration, time.Duration, int64)
+}
+
+var NewArchiveExperiment func(*testing.T, TraceHotTrie, string, string, string, time.Duration) ArchiveExperiment
+var traceStressBlockCache = flag.Bool("traceStressBlockCache", false, "buffer writes, freeze proof anchors, commit once per block")
+var archiveMode = flag.String("archiveMode", "", "DMT short segment: local, remote or witness")
+var archiveSample = flag.String("archiveSample", "", "local sample directory (for remote, witness and batch)")
+var archiveDelay = flag.Duration("archiveDelay", 0, "application delay per archive RPC")
 
 func (s *traceStressAccessStats) merge(other traceStressAccessStats) {
 	s.Samples += other.Samples
@@ -1269,6 +1285,7 @@ func TestArchiveStemTraceStress(t *testing.T) {
 	}
 	rec := readState(t, j, "amt", uint64(*traceStressShardDepthBits))
 	metadata := map[string]any{
+		"block_cache": *traceStressBlockCache, "intermediate_root": *traceStressMPTIntermediateRoot,
 		"joint_run":                 rec.Run,
 		"generated_at":              time.Now().Format(time.RFC3339),
 		"base_dir":                  *traceStressBaseDir,
@@ -1352,6 +1369,12 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		"bucket_io_scope":                "KV Get wall time for bucket stub metadata and payload during executed MPT Get archive probes; cached DB Gets count, decoding and hot-tree node reads do not",
 		"command":                        strings.Join(os.Args, " "),
 	}
+	if *traceStressBlockCache {
+		if *traceStressMPTIntermediateRoot || !*traceStressMPTVerifyAtCommit || !*traceStressActivateArchivedKeyOnRead || *traceStressHotLayer != "mpt" {
+			t.Fatal("block cache requires a single commit, MPT activation and verification")
+		}
+		metadata["timing_scope"] = "Operations_Per_Sec includes direct pruning, block cache, verification, merged updates, final root and database write. Excludes parsing, diagnostic sampling, window flush and compaction. Block_Update_ms and Proof_Verify_ms are subsets of Commit_ms."
+	}
 	if err := writeTraceStressJSON(filepath.Join(*traceStressBaseDir, "metadata.json"), metadata); err != nil {
 		t.Fatal(err)
 	}
@@ -1359,14 +1382,42 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resumePaths(t, *traceStressBaseDir, "state_db", "archive_db")
+	verifier := *archiveMode == "remote" || *archiveMode == "witness"
+	if *archiveMode != "" {
+		if (*archiveMode != "local" && !verifier) || NewArchiveExperiment == nil ||
+			*traceStressHotLayer != "mpt" || *traceStressBucketScheme != "dmt" ||
+			!*traceStressMPTVerifyAtCommit || !*traceStressSplitArchiveDB || !*traceStressActivateArchivedKeyOnRead ||
+			*traceStressCheckValues || *traceStressAccessSampleEvery != 0 || *archiveDelay < 0 ||
+			(*archiveMode != "remote" && *archiveDelay != 0) || (verifier && *archiveSample == "") {
+			t.Fatal("archive replay requires split DMT, activation, commit audits, no access sampling or terminal map, and a local sample for verifiers")
+		}
+	}
+	if verifier {
+		resumePaths(t, *traceStressBaseDir, "state_db")
+	} else {
+		resumePaths(t, *traceStressBaseDir, "state_db", "archive_db")
+	}
 	db, err := leveldb.New(stateDir, 512, 256, "trace-stress", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	if verifier {
+		// The resumed full-node side must not contain archive records, even
+		// when the source checkpoint was supplied externally.
+		checkNoPayload := func() {
+			it := db.NewIterator(traceArchivePayloadPrefix, nil)
+			defer it.Release()
+			if it.Next() {
+				t.Fatal("verifier state_db contains archive payloads")
+			}
+			mustOK(t, it.Error())
+		}
+		checkNoPayload()
+		defer checkNoPayload()
+	}
 	var stateStore ethdb.KeyValueStore = db
-	if *traceStressSplitArchiveDB {
+	if *traceStressSplitArchiveDB && !verifier {
 		archiveDB, err := leveldb.New(archiveDir, 512, 256, "trace-stress-archive", false)
 		if err != nil {
 			t.Fatal(err)
@@ -1442,7 +1493,23 @@ func TestArchiveStemTraceStress(t *testing.T) {
 			root = types.EmptyRootHash.Bytes()
 		}
 		mustOK(t, arm.RestoreTrial(root, rec.Schedule, rec.Version, rec.Hot))
-		rec.verify(t, arm.TrialEach)
+		if !verifier {
+			rec.verify(t, arm.TrialEach)
+		}
+	}
+	var buffered interface {
+		BeginBlock() error
+		BlockStats() (int64, int64, time.Duration)
+	}
+	if *traceStressBlockCache {
+		buffered = hotBackend.(interface {
+			BeginBlock() error
+			BlockStats() (int64, int64, time.Duration)
+		})
+	}
+	var experiment ArchiveExperiment
+	if *archiveMode != "" {
+		experiment = NewArchiveExperiment(t, hotBackend, *archiveMode, *traceStressBaseDir, *archiveSample, *archiveDelay)
 	}
 	var stemTrie *StemTrie
 	getValue := hotBackend.Get
@@ -1608,7 +1675,12 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		header = append(header, "Prune_Visited_Nodes", "Prune_Skipped_Subtrees", "Prune_Reused_Entries", "Prune_Created_Buckets")
 	}
 	header = append(header, "Before_Compact_State_Bytes", "Before_Compact_Full_Node_DB_Bytes", "Before_Compact_Archive_DB_Bytes",
-		"Manual_Compact", "Input_SHA256", "Manual_Compact_ms", "Window_Root")
+		"Manual_Compact", "Input_SHA256", "Manual_Compact_ms", "Window_Root", "Block_Cache_Read_Hits", "Applied_Hot_Updates", "Block_Update_ms")
+	var chargeSource interface{ PendingDMTProofBytes() (int64, int64) }
+	if *traceStressBucketScheme == "dmt" && buffered != nil && *traceStressMPTVerifyAtCommit {
+		chargeSource = hotBackend.(interface{ PendingDMTProofBytes() (int64, int64) })
+		header = append(header, "Resurrection_Proof_Bytes", "False_Positive_Proof_Bytes")
+	}
 	if err := metrics.Write(header); err != nil {
 		t.Fatal(err)
 	}
@@ -1716,6 +1788,9 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		comparative := window.operations + window.commit + window.write
 		if *traceStressMPTVerifyAtCommit {
 			comparative -= window.proofVerify
+		}
+		if buffered != nil {
+			comparative = measured
 		}
 		archiveMaint := window.prune + window.intermediate + window.intermediateWrite
 		opsPerSec := float64(0)
@@ -1951,7 +2026,10 @@ func TestArchiveStemTraceStress(t *testing.T) {
 			previousWork = work
 		}
 		row = append(row, strconv.FormatInt(beforeFull+beforeArchive, 10), strconv.FormatInt(beforeFull, 10), strconv.FormatInt(beforeArchive, 10),
-			strconv.FormatBool(manual), inputDigest, strconv.FormatFloat(float64(compactDuration)/1e6, 'f', 3, 64), fmt.Sprintf("%x", lastRoot))
+			strconv.FormatBool(manual), inputDigest, strconv.FormatFloat(float64(compactDuration)/1e6, 'f', 3, 64), fmt.Sprintf("%x", lastRoot), strconv.FormatInt(window.blockHits, 10), strconv.FormatInt(window.blockWrites, 10), durationMS(window.blockUpdate))
+		if chargeSource != nil {
+			row = append(row, strconv.FormatInt(window.resurrectionBytes, 10), strconv.FormatInt(window.falsePositiveBytes, 10))
+		}
 		if err := metrics.Write(row); err != nil {
 			t.Fatal(err)
 		}
@@ -2056,6 +2134,9 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		parseDur := time.Since(parseStart)
 		window.parse += parseDur
 		totalParse += parseDur
+		if experiment != nil {
+			experiment.Begin(t, blockNumber)
+		}
 		batchStart := time.Now()
 		var pruneDur time.Duration
 		prunedThisBatch := false
@@ -2116,6 +2197,11 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		}
 		opOpenCountBefore, opOpenNanosBefore := workingTrieOpenStats()
 		opStart := time.Now()
+		if buffered != nil {
+			if err := buffered.BeginBlock(); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if opTraceWriter != nil {
 			OpTraceSetActive(true)
 		}
@@ -2153,7 +2239,10 @@ func TestArchiveStemTraceStress(t *testing.T) {
 			case traceStressGet:
 				window.gets++
 				totalGets++
-				_, err := getValue(op.key)
+				readValue, err := getValue(op.key)
+				if experiment != nil {
+					experiment.Read(op.key, readValue, err)
+				}
 				var executionDur time.Duration
 				if sample || !*traceStressProbeSampleOnlyTiming {
 					executionDur = time.Since(executionStart)
@@ -2236,6 +2325,7 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		if opTraceWriter != nil {
 			OpTraceSetActive(false)
 		}
+		var bucketsForExperiment int64
 		if *traceStressMPTVerifyAtCommit {
 			blockProofEnd, _, _, _ := MPTRedemptionProofStats()
 			redemptions := blockProofEnd - blockProofStart
@@ -2244,6 +2334,12 @@ func TestArchiveStemTraceStress(t *testing.T) {
 				t.Fatal("MPT block verification has no distinct-proof counter")
 			}
 			buckets, uniqueBytes := counter.PendingProofStats()
+			bucketsForExperiment = buckets
+			if chargeSource != nil && buckets > 0 {
+				res, fp := chargeSource.PendingDMTProofBytes()
+				window.resurrectionBytes += res
+				window.falsePositiveBytes += fp
+			}
 			var coldMutations int64
 			if counter, ok := hotBackend.(interface{ ColdMutationStats() (int64, int64, int64) }); ok {
 				writes, deletes, _ := counter.ColdMutationStats()
@@ -2289,6 +2385,12 @@ func TestArchiveStemTraceStress(t *testing.T) {
 			t.Fatalf("batch %d commit: %v", batchNumber, err)
 		}
 		commitDur := time.Since(commitStart)
+		if buffered != nil {
+			hits, writes, dur := buffered.BlockStats()
+			window.blockHits += hits
+			window.blockWrites += writes
+			window.blockUpdate += dur
+		}
 		commitOpenCountAfter, commitOpenNanosAfter := workingTrieOpenStats()
 		window.workingTrieOpens += countedOpOpens + commitOpenCountAfter - commitOpenCountBefore
 		window.workingTrieOpen += time.Duration(countedOpOpenNanos + commitOpenNanosAfter - commitOpenNanosBefore)
@@ -2326,8 +2428,16 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		window.commit += commitDur
 		window.write += writeDur
 		window.coldMaintenance += coldMaintenanceDur
-		window.batchWall = append(window.batchWall, time.Since(batchStart))
-		window.comparativeBatchWall = append(window.comparativeBatchWall, opDur+commitDur+writeDur-verifyBlockDur)
+		elapsed := time.Since(batchStart)
+		window.batchWall = append(window.batchWall, elapsed)
+		if experiment != nil {
+			experiment.End(t, lastRoot, len(ops), elapsed, verifyBlockDur, bucketsForExperiment)
+		}
+		counted := opDur + commitDur + writeDur - verifyBlockDur
+		if buffered != nil {
+			counted = pruneDur + opDur + commitDur + writeDur
+		}
+		window.comparativeBatchWall = append(window.comparativeBatchWall, counted)
 		window.rawBatchOps += diag.RawBatchOps
 		window.rawBatchBytes += diag.RawBatchBytes
 		totalOpsDur += opDur
@@ -2368,7 +2478,10 @@ func TestArchiveStemTraceStress(t *testing.T) {
 			t.Fatalf("missing %d terminal keys", len(expectedValues))
 		}
 	}
-	rec.save(t, j, *traceStressBaseDir, common.BytesToHash(lastRoot).Bytes(), arm.TrialEach)
+	// A verifier has no archive for a full state scan or a resumable full checkpoint.
+	if !verifier {
+		rec.save(t, j, *traceStressBaseDir, common.BytesToHash(lastRoot).Bytes(), arm.TrialEach)
+	}
 	if selection.endBlock > 0 && !selection.reachedEndBlock {
 		t.Fatalf("trace ended at block %d before requested end block %d", selection.lastBlock, selection.endBlock)
 	}
@@ -2478,6 +2591,11 @@ func TestArchiveStemTraceStress(t *testing.T) {
 	if *traceStressMPTVerifyAtCommit {
 		verificationToExclude = time.Duration(proofVerifyTotalNanos)
 	}
+	maintenance := time.Duration(0)
+	if buffered != nil {
+		maintenance = totalPrune
+		verificationToExclude = 0
+	}
 	summary := map[string]any{
 		"prune_work": func() any {
 			if hasPruneWork {
@@ -2519,10 +2637,10 @@ func TestArchiveStemTraceStress(t *testing.T) {
 		"cold_maintenance_ms":                   float64(totalColdMaintenance) / float64(time.Millisecond),
 		"cold_maintenance_estimate_ms":          float64(coldMaintenanceEstimate) / float64(time.Millisecond),
 		"operations_excluding_cold_estimate_ms": float64(operationsExcludingColdEstimate) / float64(time.Millisecond),
-		"measured_ops_excluding_cold_estimate_per_s":                opsPerSecond(totalCounts.total(), operationsExcludingColdEstimate+totalCommit+totalWrite-verificationToExclude),
-		"measured_ops_per_s":                                        opsPerSecond(totalCounts.total(), totalOpsDur+totalCommit+totalWrite-verificationToExclude),
-		"measured_ops_excluding_bucket_io_per_s":                    opsPerSecond(totalCounts.total(), totalOpsDur+totalCommit+totalWrite-verificationToExclude-time.Duration(bucketIO.TotalNanos())),
-		"measured_ops_excluding_bucket_io_and_read_promotion_per_s": opsPerSecond(totalCounts.total(), totalOpsDur+totalCommit+totalWrite-verificationToExclude-time.Duration(bucketIO.TotalNanos())-time.Duration(updateDiag.ArchiveReadPromotionNanos)),
+		"measured_ops_excluding_cold_estimate_per_s":                opsPerSecond(totalCounts.total(), operationsExcludingColdEstimate+totalCommit+totalWrite+maintenance-verificationToExclude),
+		"measured_ops_per_s":                                        opsPerSecond(totalCounts.total(), totalOpsDur+totalCommit+totalWrite+maintenance-verificationToExclude),
+		"measured_ops_excluding_bucket_io_per_s":                    opsPerSecond(totalCounts.total(), totalOpsDur+totalCommit+totalWrite+maintenance-verificationToExclude-time.Duration(bucketIO.TotalNanos())),
+		"measured_ops_excluding_bucket_io_and_read_promotion_per_s": opsPerSecond(totalCounts.total(), totalOpsDur+totalCommit+totalWrite+maintenance-verificationToExclude-time.Duration(bucketIO.TotalNanos())-time.Duration(updateDiag.ArchiveReadPromotionNanos)),
 		"bucket_read_io": map[string]any{
 			"scope":      "timed KV Get calls for bucket stub metadata and payload during executed MPT Get archive probes; excludes classification, pruning, decoding, and hot-tree node reads",
 			"meta_reads": bucketIO.MetaReads, "meta_ms": float64(bucketIO.MetaNanos) / float64(time.Millisecond),

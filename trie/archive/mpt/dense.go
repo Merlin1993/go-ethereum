@@ -67,13 +67,15 @@ func insertFingerprint(d *denseBucket, f *cuckoo.Filter, e hx.ExtractedEntry) er
 // same bucket. Share only its initial authenticated metadata, never the
 // individual removal or negative witnesses.
 type denseProof struct {
-	key   dmt.Key
-	kind  dmt.Kind
-	proof []byte
-	after dmt.Hash
+	key      dmt.Key
+	kind     dmt.Kind
+	mutation bool // removal on a blind overwrite/delete, not a read resurrection
+	proof    []byte
+	after    dmt.Hash
 }
 
 func (t *Trie) captureDenseProof(b *bucket, p denseProof) {
+	p.mutation = t.mutationProbe
 	id := string(b.path)
 	if t.auditedPaths == nil {
 		t.auditedPaths = make(map[string]int)
@@ -92,10 +94,34 @@ func (t *Trie) captureDenseProof(b *bucket, p denseProof) {
 	t.pendingProofBytes += int64(len(p.proof))
 }
 
+// PendingDMTProofBytes reads the canonical witnesses once before commit.
+// Each buffered key is probed at most once. One Absent witness covers all
+// candidates of that bucket. The metadata and audit pass add no bytes.
+func (t *Trie) PendingDMTProofBytes() (resurrections, falsePositives int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := range t.pendingAudits {
+		for _, p := range t.pendingAudits[i].dense {
+			switch p.kind {
+			case dmt.Removal:
+				if !p.mutation {
+					resurrections += int64(len(p.proof))
+				}
+			case dmt.Absent:
+				falsePositives += int64(len(p.proof))
+			}
+		}
+	}
+	return
+}
+
 func verifyDenseAudit(a bucketAudit) error {
 	b, err := openDenseBucket(&hx.Stub{Path: a.path, ContentHash: a.metaHash}, a.metaBytes)
 	if err != nil {
 		return fmt.Errorf("mpt archive: DMT audit %x: %w", a.path, err)
+	}
+	if a.changes != nil {
+		return a.changes.verify(b.dense.full, a.dense)
 	}
 	for _, p := range a.dense {
 		switch p.kind {
@@ -124,6 +150,9 @@ func (t *Trie) checkDenseLookup(b *bucket, key []byte, kind dmt.Kind, audit bool
 	if err != nil {
 		return err
 	}
+	if t.replay != nil {
+		t.replay.recordProof(b, kind, proof)
+	}
 	if kind == dmt.Member {
 		value, err := d.full.VerifyMember(k, proof)
 		if err != nil || !bytes.Equal(value, b.entries[string(key)]) {
@@ -135,20 +164,26 @@ func (t *Trie) checkDenseLookup(b *bucket, key []byte, kind dmt.Kind, audit bool
 		return dmt.ErrProof
 	}
 	if audit {
-		t.captureDenseProof(b, denseProof{k, kind, proof, d.full.Root()})
+		t.captureDenseProof(b, denseProof{key: k, kind: kind, proof: proof, after: d.full.Root()})
 	}
 	return nil
 }
 
 func (t *Trie) removeDense(b *bucket, key, value []byte) (int64, error) {
+	if t.verifier() {
+		return t.applyReplayRemoval(b, key, value)
+	}
 	d := b.dense
 	k := dmt.Key(key)
 	proof, err := d.archive.RemoveEntry(&d.full, dmt.Entry{Key: k, Value: value})
 	if err != nil {
 		return 0, err
 	}
+	if t.replay != nil {
+		t.replay.recordProof(b, dmt.Removal, proof)
+	}
 	if t.config.VerifyAtCommit {
-		t.captureDenseProof(b, denseProof{k, dmt.Removal, proof, d.full.Root()})
+		t.captureDenseProof(b, denseProof{key: k, kind: dmt.Removal, proof: proof, after: d.full.Root()})
 	}
 	return int64(len(b.metaBytes) + len(proof)), nil
 }

@@ -23,6 +23,7 @@ package archive_test
 
 import (
 	"errors"
+	"time"
 
 	"github.com/ethereum/go-ethereum/trie/archive"
 	"github.com/ethereum/go-ethereum/trie/archive/mpt"
@@ -39,6 +40,9 @@ import (
 type mptHotLayer struct {
 	trie *mpt.Trie
 }
+
+func (h mptHotLayer) BeginBlock() error                         { return h.trie.BeginBlock() }
+func (h mptHotLayer) BlockStats() (int64, int64, time.Duration) { return h.trie.BlockStats() }
 
 func (h mptHotLayer) Get(key []byte) ([]byte, error) {
 	value, err := h.trie.Get(key)
@@ -83,6 +87,8 @@ func (h mptHotLayer) PathStats() (written, writes, buffered, diff int64) {
 func (h mptHotLayer) BucketOccupancy() ([]int64, int64) {
 	return h.trie.BucketOccupancy()
 }
+
+func (h mptHotLayer) PendingDMTProofBytes() (int64, int64) { return h.trie.PendingDMTProofBytes() }
 
 func (h mptHotLayer) PendingProofStats() (buckets, proofBytes int64) {
 	return h.trie.PendingProofStats()

@@ -317,3 +317,17 @@ func Verify(c Commitment, items [][]byte) bool {
 func (c Commitment) IsZero() bool {
 	return c == Commitment{}
 }
+
+// DeleteBatch subtracts the block's removals using one decode and encode.
+func DeleteBatch(c Commitment, items [][]byte) Commitment {
+	if len(items) == 0 {
+		return c
+	}
+	sum := decodePoint(c)
+	for _, item := range items {
+		p := itemPoint(item)
+		p.Y.Negate(1).Normalize()
+		secp256k1.AddNonConst(&sum, &p, &sum)
+	}
+	return encodePoint(&sum)
+}
