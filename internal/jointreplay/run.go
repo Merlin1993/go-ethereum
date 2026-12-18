@@ -23,12 +23,15 @@ type Run struct {
 	First, Last                uint64
 	BinarySHA256, ConfigSHA256 string
 	ManifestSHA256, SeedSHA256 string
+	CompletionSHA256           string `json:",omitempty"`
+	completions                *accountWindows
 	frames                     []frame
 }
 
 type frame struct {
 	First, Last uint64
-	Hash        string `json:"framed_input_sha256"`
+	Hash        string            `json:"framed_input_sha256"`
+	Counts      map[string]uint64 `json:"counts"`
 }
 
 func (r Run) Compact(height uint64) bool {
@@ -122,6 +125,8 @@ func (r Run) compatible(old Run) error {
 		return fmt.Errorf("replay settings changed")
 	case old.ManifestSHA256 != r.ManifestSHA256 || old.SeedSHA256 != r.SeedSHA256:
 		return fmt.Errorf("input manifest or initial state changed")
+	case old.CompletionSHA256 != r.CompletionSHA256:
+		return fmt.Errorf("account completion index changed")
 	}
 	return nil
 }
@@ -161,6 +166,11 @@ func Open(prefix string, start, end, blocks uint64, prior *Run) (Run, error) {
 	if s := r.SeedSHA256; s != "" {
 		if b, err := hex.DecodeString(s); err != nil || len(b) != 32 {
 			return r, fmt.Errorf("invalid JOINT_SEED_SHA256")
+		}
+	}
+	if path := os.Getenv("JOINT_COMPLETIONS"); path != "" {
+		if err := r.loadCompletions(path); err != nil {
+			return r, err
 		}
 	}
 	var err error

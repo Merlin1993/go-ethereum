@@ -1,17 +1,14 @@
 package archive
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/internal/jointreplay"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"testing"
 )
 
@@ -33,6 +30,18 @@ func mustOK(t *testing.T, e error) {
 		t.Fatal(e)
 	}
 }
+func (j *jointInput) openAccounts(t *testing.T, run jointreplay.Run, resume, digest string) {
+	t.Helper()
+	accounts, err := run.OpenReplayAccounts(*traceStressBaseDir, resume, digest, j.meta.First, *traceStressEndBlock)
+	mustOK(t, err)
+	t.Cleanup(func() {
+		if err := accounts.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	j.accounts = accounts
+}
+
 func readState(t *testing.T, j *jointInput, engine string, depth uint64) *resumeRecord {
 	dir := os.Getenv("JOINT_RESUME")
 	p := &resumeRecord{Engine: engine, Depth: depth}
@@ -40,6 +49,7 @@ func readState(t *testing.T, j *jointInput, engine string, depth uint64) *resume
 		var err error
 		p.Run, err = jointreplay.Open("traceStress", j.meta.First, *traceStressEndBlock, 0, nil)
 		mustOK(t, err)
+		j.openAccounts(t, p.Run, "", "")
 		return p
 	}
 	d, e := os.ReadFile(filepath.Join(dir, "checkpoint.json"))
@@ -51,26 +61,7 @@ func readState(t *testing.T, j *jointInput, engine string, depth uint64) *resume
 	}
 	p.Run, e = jointreplay.Open("traceStress", j.meta.First, *traceStressEndBlock, p.Blocks, &p.Run)
 	mustOK(t, e)
-	f, e := os.Open(filepath.Join(dir, "accounts.bin"))
-	mustOK(t, e)
-	defer f.Close()
-	h := sha256.New()
-	r := bufio.NewReader(io.TeeReader(f, h))
-	var key common.Address
-	var val [41]byte
-	for {
-		_, e = io.ReadFull(r, key[:])
-		if e == io.EOF {
-			break
-		}
-		mustOK(t, e)
-		_, e = io.ReadFull(r, val[:])
-		mustOK(t, e)
-		j.accounts[key] = val
-	}
-	if p.Accounts != fmt.Sprintf("%x", h.Sum(nil)) {
-		t.Fatal("account state hash mismatch")
-	}
+	j.openAccounts(t, p.Run, dir, p.Accounts)
 	return p
 }
 
@@ -107,26 +98,9 @@ func (p *resumeRecord) save(t *testing.T, j *jointInput, dir string, root []byte
 	p.Ops += j.total
 	p.Root = bytes.Clone(root)
 	p.Entries, p.Digest = logicalScan(t, each)
-	keys := make([]common.Address, 0, len(j.accounts))
-	for a := range j.accounts {
-		keys = append(keys, a)
-	}
-	sort.Slice(keys, func(i, k int) bool { return bytes.Compare(keys[i][:], keys[k][:]) < 0 })
-	f, e := os.OpenFile(filepath.Join(dir, "accounts.bin"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	digest, e := j.accounts.Save(dir)
 	mustOK(t, e)
-	h := sha256.New()
-	w := bufio.NewWriter(io.MultiWriter(f, h))
-	for _, a := range keys {
-		v := j.accounts[a]
-		_, e = w.Write(a[:])
-		mustOK(t, e)
-		_, e = w.Write(v[:])
-		mustOK(t, e)
-	}
-	mustOK(t, w.Flush())
-	mustOK(t, f.Sync())
-	mustOK(t, f.Close())
-	p.Accounts = fmt.Sprintf("%x", h.Sum(nil))
+	p.Accounts = digest
 	d, e := json.MarshalIndent(p, "", "  ")
 	mustOK(t, e)
 	dst := filepath.Join(dir, "checkpoint.json")

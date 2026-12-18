@@ -26,7 +26,7 @@ func TestCadence(t *testing.T) {
 	}
 }
 func TestResume(t *testing.T) {
-	for _, name := range []string{"JOINT_MANIFEST", "JOINT_RUN_LAST", "JOINT_SEED_SHA256"} {
+	for _, name := range []string{"JOINT_MANIFEST", "JOINT_RUN_LAST", "JOINT_SEED_SHA256", "JOINT_COMPLETIONS"} {
 		t.Setenv(name, "")
 	}
 	const first = 18893173
@@ -79,6 +79,7 @@ func TestConfig(t *testing.T) {
 	}
 }
 func TestManifest(t *testing.T) {
+	t.Setenv("JOINT_COMPLETIONS", "")
 	p := filepath.Join(t.TempDir(), "windows.json")
 	t.Setenv("JOINT_MANIFEST", p)
 	t.Setenv("JOINT_RUN_LAST", "")

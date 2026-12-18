@@ -28,11 +28,11 @@ type jointInput struct {
 		Sha256      string
 		Counts      map[string]uint64
 	}
-	accounts map[common.Address][41]byte
+	accounts *jointreplay.ReplayAccounts
 }
 
 func openJoint(t *testing.T, name string, start, end uint64) *jointInput {
-	j := &jointInput{whole: sha256.New(), window: sha256.New(), accounts: map[common.Address][41]byte{}}
+	j := &jointInput{whole: sha256.New(), window: sha256.New()}
 	b, e := os.ReadFile(name + ".json")
 	if e != nil {
 		t.Fatal(e)
@@ -60,6 +60,9 @@ func (j *jointInput) next(t *testing.T) (uint64, []traceStressOp, bool, error) {
 	b, n := uint64(be.Uint32(h[:4])), uint64(be.Uint32(h[4:]))
 	if b != j.meta.First+j.seq || b > j.meta.Last || n > j.meta.Counts["ops"]-j.total || n > 16000000 {
 		t.Fatal("block discontinuity or size", b, n)
+	}
+	if err := j.accounts.BeginBlock(b); err != nil {
+		return b, nil, false, err
 	}
 	j.seq++
 	j.total += n
@@ -109,18 +112,16 @@ func (j *jointInput) next(t *testing.T) (uint64, []traceStressOp, bool, error) {
 			if op == 5 {
 				x.value = crypto.Keccak256(v[:32])
 			} else {
-				acc := j.accounts[a]
-				acc[0] |= op
-				if op&1 > 0 {
-					copy(acc[1:33], v[:32])
+				acc, err := j.accounts.Update(uint32(b), be.Uint32(f[:4]), a, op, v)
+				if err != nil {
+					return b, nil, false, fmt.Errorf("block %d account %x: %w", b, a, err)
 				}
-				if op&2 > 0 {
-					copy(acc[33:], v[32:])
-				}
-				j.accounts[a] = acc
 				x.value = crypto.Keccak256(acc[:])
 			}
 		}
+	}
+	if err := j.accounts.EndBlock(b); err != nil {
+		return b, nil, false, err
 	}
 	if b == j.meta.Last {
 		var tail [16]byte
