@@ -1,0 +1,195 @@
+goos: windows
+goarch: amd64
+pkg: github.com/ethereum/go-ethereum/trie/archive/mpt/dmt
+cpu: AMD Ryzen 9 3900X 12-Core Processor
+BenchmarkDMT/n1/append-24         	  244926	       586.4 ns/op	       102.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n1/append-24         	  244332	       585.8 ns/op	       102.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n1/append-24         	  239820	       595.6 ns/op	       102.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n1/member-gen-24     	  963339	       149.2 ns/op	       102.0 meta-B	        37.00 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n1/member-gen-24     	 1000000	       147.6 ns/op	       102.0 meta-B	        37.00 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n1/member-gen-24     	  831696	       150.6 ns/op	       102.0 meta-B	        37.00 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n1/member-verify-24  	  218518	       651.1 ns/op	       102.0 meta-B	        37.00 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n1/member-verify-24  	  221875	       647.5 ns/op	       102.0 meta-B	        37.00 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n1/member-verify-24  	  216714	       648.6 ns/op	       102.0 meta-B	        37.00 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n1/absence-gen-24    	  256441	       579.6 ns/op	       102.0 meta-B	        64.00 proof-B	     104 B/op	       3 allocs/op
+BenchmarkDMT/n1/absence-gen-24    	  261105	       568.5 ns/op	       102.0 meta-B	        64.00 proof-B	     104 B/op	       3 allocs/op
+BenchmarkDMT/n1/absence-gen-24    	  257708	       568.9 ns/op	       102.0 meta-B	        64.00 proof-B	     104 B/op	       3 allocs/op
+BenchmarkDMT/n1/absence-verify-24 	  255717	       564.9 ns/op	       102.0 meta-B	        64.00 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n1/absence-verify-24 	  256213	       567.1 ns/op	       102.0 meta-B	        64.00 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n1/absence-verify-24 	  250338	       566.5 ns/op	       102.0 meta-B	        64.00 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n1/removal-gen-24    	  997298	       148.9 ns/op	       102.0 meta-B	        37.00 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n1/removal-gen-24    	 1000000	       154.9 ns/op	       102.0 meta-B	        37.00 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n1/removal-gen-24    	 1000000	       166.9 ns/op	       102.0 meta-B	        37.00 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n1/removal-verify-24 	  217710	       649.0 ns/op	       102.0 meta-B	        37.00 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n1/removal-verify-24 	  219964	       646.0 ns/op	       102.0 meta-B	        37.00 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n1/removal-verify-24 	  221360	       681.4 ns/op	       102.0 meta-B	        37.00 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n1/delete-24         	  247498	       589.8 ns/op	       102.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n1/delete-24         	  243398	       712.4 ns/op	       102.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n1/delete-24         	  262605	       610.8 ns/op	       102.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n1/resurrect-24      	  100352	      1540 ns/op	       102.0 meta-B	        37.00 proof-B	    1512 B/op	       4 allocs/op
+BenchmarkDMT/n1/resurrect-24      	   96808	      1801 ns/op	       102.0 meta-B	        37.00 proof-B	    1512 B/op	       4 allocs/op
+BenchmarkDMT/n1/resurrect-24      	   76572	      1802 ns/op	       102.0 meta-B	        37.00 proof-B	    1512 B/op	       4 allocs/op
+BenchmarkDMT/n5/append-24         	  199514	       718.4 ns/op	       146.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n5/append-24         	  203884	       723.4 ns/op	       146.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n5/append-24         	  200511	       724.0 ns/op	       146.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n5/member-gen-24     	  771148	       184.7 ns/op	       146.0 meta-B	       133.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n5/member-gen-24     	  882676	       228.5 ns/op	       146.0 meta-B	       133.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n5/member-gen-24     	  954463	       270.2 ns/op	       146.0 meta-B	       133.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n5/member-verify-24  	  129632	      1104 ns/op	       146.0 meta-B	       133.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n5/member-verify-24  	  129128	      1102 ns/op	       146.0 meta-B	       133.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n5/member-verify-24  	  129200	      1105 ns/op	       146.0 meta-B	       133.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n5/absence-gen-24    	  179680	       818.1 ns/op	       146.0 meta-B	       160.0 proof-B	     488 B/op	       5 allocs/op
+BenchmarkDMT/n5/absence-gen-24    	  189613	       956.9 ns/op	       146.0 meta-B	       160.0 proof-B	     488 B/op	       5 allocs/op
+BenchmarkDMT/n5/absence-gen-24    	  186363	       877.5 ns/op	       146.0 meta-B	       160.0 proof-B	     488 B/op	       5 allocs/op
+BenchmarkDMT/n5/absence-verify-24 	  139874	      1025 ns/op	       146.0 meta-B	       160.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n5/absence-verify-24 	  141151	      1015 ns/op	       146.0 meta-B	       160.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n5/absence-verify-24 	  141108	      1021 ns/op	       146.0 meta-B	       160.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n5/removal-gen-24    	  414590	       493.8 ns/op	       146.0 meta-B	       165.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n5/removal-gen-24    	  523369	       348.4 ns/op	       146.0 meta-B	       165.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n5/removal-gen-24    	  539709	       459.2 ns/op	       146.0 meta-B	       165.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n5/removal-verify-24 	   96616	      1482 ns/op	       146.0 meta-B	       165.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n5/removal-verify-24 	   96920	      1506 ns/op	       146.0 meta-B	       165.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n5/removal-verify-24 	   96842	      1482 ns/op	       146.0 meta-B	       165.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n5/delete-24         	  156266	      1527 ns/op	       146.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n5/delete-24         	  160129	      1381 ns/op	       146.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n5/delete-24         	  159213	      1234 ns/op	       146.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n5/resurrect-24      	   46117	      3970 ns/op	       146.0 meta-B	       165.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n5/resurrect-24      	   38006	      3745 ns/op	       146.0 meta-B	       165.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n5/resurrect-24      	   46974	      3271 ns/op	       146.0 meta-B	       165.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n10/append-24        	  171853	       841.6 ns/op	       161.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n10/append-24        	  170514	       841.0 ns/op	       161.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n10/append-24        	  170602	       845.5 ns/op	       161.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n10/member-gen-24    	  513002	       260.6 ns/op	       161.0 meta-B	       165.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n10/member-gen-24    	  872568	       223.1 ns/op	       161.0 meta-B	       165.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n10/member-gen-24    	  850410	       362.2 ns/op	       161.0 meta-B	       165.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n10/member-verify-24 	  114752	      1261 ns/op	       161.0 meta-B	       165.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n10/member-verify-24 	  114127	      1256 ns/op	       161.0 meta-B	       165.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n10/member-verify-24 	  114559	      1253 ns/op	       161.0 meta-B	       165.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n10/absence-gen-24   	  187992	       953.6 ns/op	       161.0 meta-B	       192.0 proof-B	     488 B/op	       5 allocs/op
+BenchmarkDMT/n10/absence-gen-24   	  189006	       853.7 ns/op	       161.0 meta-B	       192.0 proof-B	     488 B/op	       5 allocs/op
+BenchmarkDMT/n10/absence-gen-24   	  194938	       890.7 ns/op	       161.0 meta-B	       192.0 proof-B	     488 B/op	       5 allocs/op
+BenchmarkDMT/n10/absence-verify-24         	  120676	      1182 ns/op	       161.0 meta-B	       192.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n10/absence-verify-24         	  120354	      1203 ns/op	       161.0 meta-B	       192.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n10/absence-verify-24         	  122882	      1177 ns/op	       161.0 meta-B	       192.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n10/removal-gen-24            	  398306	       537.2 ns/op	       161.0 meta-B	       229.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n10/removal-gen-24            	  468886	       469.3 ns/op	       161.0 meta-B	       229.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n10/removal-gen-24            	  488200	       428.7 ns/op	       161.0 meta-B	       229.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n10/removal-verify-24         	   74631	      1934 ns/op	       161.0 meta-B	       229.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n10/removal-verify-24         	   74476	      1930 ns/op	       161.0 meta-B	       229.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n10/removal-verify-24         	   74353	      1929 ns/op	       161.0 meta-B	       229.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n10/delete-24                 	  135426	      1783 ns/op	       161.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n10/delete-24                 	   83656	      1677 ns/op	       161.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n10/delete-24                 	  135944	      1279 ns/op	       161.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n10/resurrect-24              	   40442	      4027 ns/op	       161.0 meta-B	       229.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n10/resurrect-24              	   32589	      4560 ns/op	       161.0 meta-B	       229.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n10/resurrect-24              	   42120	      3522 ns/op	       161.0 meta-B	       229.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n20/append-24                 	  147523	       979.1 ns/op	       191.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n20/append-24                 	  146091	       969.1 ns/op	       191.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n20/append-24                 	  147974	       967.8 ns/op	       191.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n20/member-gen-24             	  493876	       680.8 ns/op	       191.0 meta-B	       197.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n20/member-gen-24             	  692440	       221.2 ns/op	       191.0 meta-B	       197.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n20/member-gen-24             	  749062	       521.8 ns/op	       191.0 meta-B	       197.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n20/member-verify-24          	  101235	      1408 ns/op	       191.0 meta-B	       197.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n20/member-verify-24          	  101994	      1404 ns/op	       191.0 meta-B	       197.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n20/member-verify-24          	  101629	      1404 ns/op	       191.0 meta-B	       197.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n20/absence-gen-24            	  177105	       874.2 ns/op	       191.0 meta-B	       224.0 proof-B	     488 B/op	       5 allocs/op
+BenchmarkDMT/n20/absence-gen-24            	  188070	       971.6 ns/op	       191.0 meta-B	       224.0 proof-B	     488 B/op	       5 allocs/op
+BenchmarkDMT/n20/absence-gen-24            	  187578	       895.9 ns/op	       191.0 meta-B	       224.0 proof-B	     488 B/op	       5 allocs/op
+BenchmarkDMT/n20/absence-verify-24         	  107246	      1331 ns/op	       191.0 meta-B	       224.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n20/absence-verify-24         	  107436	      1322 ns/op	       191.0 meta-B	       224.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n20/absence-verify-24         	  108470	      1323 ns/op	       191.0 meta-B	       224.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n20/removal-gen-24            	  344406	       556.0 ns/op	       191.0 meta-B	       293.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n20/removal-gen-24            	  436284	       551.9 ns/op	       191.0 meta-B	       293.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n20/removal-gen-24            	  445075	       581.9 ns/op	       191.0 meta-B	       293.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n20/removal-verify-24         	   61124	      2343 ns/op	       191.0 meta-B	       293.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n20/removal-verify-24         	   60529	      2361 ns/op	       191.0 meta-B	       293.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n20/removal-verify-24         	   61369	      2337 ns/op	       191.0 meta-B	       293.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n20/delete-24                 	  117610	      1727 ns/op	       191.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n20/delete-24                 	  127345	      1534 ns/op	       191.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n20/delete-24                 	  121057	      1673 ns/op	       191.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n20/resurrect-24              	   35390	      4260 ns/op	       191.0 meta-B	       293.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n20/resurrect-24              	   32724	      4905 ns/op	       191.0 meta-B	       293.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n20/resurrect-24              	   35902	      4437 ns/op	       191.0 meta-B	       293.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n50/append-24                 	  149040	       965.2 ns/op	       313.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n50/append-24                 	  146746	       994.1 ns/op	       313.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n50/append-24                 	  149484	       963.8 ns/op	       313.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n50/member-gen-24             	  443472	       366.5 ns/op	       313.0 meta-B	       229.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n50/member-gen-24             	  678604	       380.2 ns/op	       313.0 meta-B	       229.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n50/member-gen-24             	  685060	       421.4 ns/op	       313.0 meta-B	       229.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n50/member-verify-24          	   91623	      1586 ns/op	       313.0 meta-B	       229.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n50/member-verify-24          	   91777	      1565 ns/op	       313.0 meta-B	       229.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n50/member-verify-24          	   91771	      1566 ns/op	       313.0 meta-B	       229.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n50/absence-gen-24            	  173617	       827.0 ns/op	       313.0 meta-B	       256.0 proof-B	     488 B/op	       5 allocs/op
+BenchmarkDMT/n50/absence-gen-24            	  190748	      1017 ns/op	       313.0 meta-B	       256.0 proof-B	     488 B/op	       5 allocs/op
+BenchmarkDMT/n50/absence-gen-24            	  186576	       948.1 ns/op	       313.0 meta-B	       256.0 proof-B	     488 B/op	       5 allocs/op
+BenchmarkDMT/n50/absence-verify-24         	   97160	      1505 ns/op	       313.0 meta-B	       256.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n50/absence-verify-24         	   95677	      1480 ns/op	       313.0 meta-B	       256.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n50/absence-verify-24         	   96930	      1478 ns/op	       313.0 meta-B	       256.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n50/removal-gen-24            	  334362	       418.0 ns/op	       313.0 meta-B	       325.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n50/removal-gen-24            	  401875	       478.2 ns/op	       313.0 meta-B	       325.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n50/removal-gen-24            	  423504	       590.3 ns/op	       313.0 meta-B	       325.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n50/removal-verify-24         	   53814	      2663 ns/op	       313.0 meta-B	       325.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n50/removal-verify-24         	   54810	      2632 ns/op	       313.0 meta-B	       325.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n50/removal-verify-24         	   54394	      2627 ns/op	       313.0 meta-B	       325.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n50/delete-24                 	  114994	      2002 ns/op	       313.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n50/delete-24                 	  125800	      1849 ns/op	       313.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n50/delete-24                 	   97473	      1884 ns/op	       313.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n50/resurrect-24              	   33110	      4567 ns/op	       313.0 meta-B	       325.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n50/resurrect-24              	   33439	      4477 ns/op	       313.0 meta-B	       325.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n50/resurrect-24              	   32732	      4808 ns/op	       313.0 meta-B	       325.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n80/append-24                 	  117724	      1236 ns/op	       371.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n80/append-24                 	  118100	      1221 ns/op	       371.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n80/append-24                 	  117891	      1223 ns/op	       371.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n80/member-gen-24             	  411546	       581.5 ns/op	       371.0 meta-B	       261.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n80/member-gen-24             	  580503	       430.9 ns/op	       371.0 meta-B	       261.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n80/member-gen-24             	  601528	       329.9 ns/op	       371.0 meta-B	       261.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n80/member-verify-24          	   83140	      1728 ns/op	       371.0 meta-B	       261.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n80/member-verify-24          	   83556	      1710 ns/op	       371.0 meta-B	       261.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n80/member-verify-24          	   82645	      1739 ns/op	       371.0 meta-B	       261.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n80/absence-gen-24            	  146588	      1172 ns/op	       371.0 meta-B	       288.0 proof-B	    1000 B/op	       6 allocs/op
+BenchmarkDMT/n80/absence-gen-24            	  156368	      1487 ns/op	       371.0 meta-B	       288.0 proof-B	    1000 B/op	       6 allocs/op
+BenchmarkDMT/n80/absence-gen-24            	  116894	      1814 ns/op	       371.0 meta-B	       288.0 proof-B	    1000 B/op	       6 allocs/op
+BenchmarkDMT/n80/absence-verify-24         	   88378	      1629 ns/op	       371.0 meta-B	       288.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n80/absence-verify-24         	   88686	      1626 ns/op	       371.0 meta-B	       288.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n80/absence-verify-24         	   79885	      1672 ns/op	       371.0 meta-B	       288.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n80/removal-gen-24            	  304452	       801.5 ns/op	       371.0 meta-B	       421.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n80/removal-gen-24            	  326811	       732.5 ns/op	       371.0 meta-B	       421.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n80/removal-gen-24            	  341312	       784.5 ns/op	       371.0 meta-B	       421.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n80/removal-verify-24         	   44746	      3229 ns/op	       371.0 meta-B	       421.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n80/removal-verify-24         	   43216	      3265 ns/op	       371.0 meta-B	       421.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n80/removal-verify-24         	   44666	      3224 ns/op	       371.0 meta-B	       421.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n80/delete-24                 	   95269	      1915 ns/op	       371.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n80/delete-24                 	   99118	      1855 ns/op	       371.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n80/delete-24                 	   77768	      2212 ns/op	       371.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n80/resurrect-24              	   27087	      5312 ns/op	       371.0 meta-B	       421.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n80/resurrect-24              	   26432	      5312 ns/op	       371.0 meta-B	       421.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n80/resurrect-24              	   21980	      5856 ns/op	       371.0 meta-B	       421.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n100/append-24                	  130783	      1094 ns/op	       463.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n100/append-24                	  131692	      1095 ns/op	       463.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n100/append-24                	  132334	      1089 ns/op	       463.0 meta-B	       0 B/op	       0 allocs/op
+BenchmarkDMT/n100/member-gen-24            	  402830	       503.9 ns/op	       463.0 meta-B	       261.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n100/member-gen-24            	  640910	       430.0 ns/op	       463.0 meta-B	       261.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n100/member-gen-24            	  707790	       589.4 ns/op	       463.0 meta-B	       261.0 proof-B	     576 B/op	       1 allocs/op
+BenchmarkDMT/n100/member-verify-24         	   83198	      1723 ns/op	       463.0 meta-B	       261.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n100/member-verify-24         	   83474	      1716 ns/op	       463.0 meta-B	       261.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n100/member-verify-24         	   83709	      1726 ns/op	       463.0 meta-B	       261.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n100/absence-gen-24           	  142065	      1350 ns/op	       463.0 meta-B	       288.0 proof-B	    1000 B/op	       6 allocs/op
+BenchmarkDMT/n100/absence-gen-24           	  158838	      1246 ns/op	       463.0 meta-B	       288.0 proof-B	    1000 B/op	       6 allocs/op
+BenchmarkDMT/n100/absence-gen-24           	  158558	      1584 ns/op	       463.0 meta-B	       288.0 proof-B	    1000 B/op	       6 allocs/op
+BenchmarkDMT/n100/absence-verify-24        	   88092	      1630 ns/op	       463.0 meta-B	       288.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n100/absence-verify-24        	   88592	      1623 ns/op	       463.0 meta-B	       288.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n100/absence-verify-24        	   88800	      1639 ns/op	       463.0 meta-B	       288.0 proof-B	       8 B/op	       1 allocs/op
+BenchmarkDMT/n100/removal-gen-24           	  307698	       593.9 ns/op	       463.0 meta-B	       389.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n100/removal-gen-24           	  402796	       687.2 ns/op	       463.0 meta-B	       389.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n100/removal-gen-24           	  376500	       589.1 ns/op	       463.0 meta-B	       389.0 proof-B	     584 B/op	       2 allocs/op
+BenchmarkDMT/n100/removal-verify-24        	   43993	      3124 ns/op	       463.0 meta-B	       389.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n100/removal-verify-24        	   46492	      3100 ns/op	       463.0 meta-B	       389.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n100/removal-verify-24        	   46353	      3096 ns/op	       463.0 meta-B	       389.0 proof-B	      16 B/op	       2 allocs/op
+BenchmarkDMT/n100/delete-24                	  105397	      1753 ns/op	       463.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n100/delete-24                	  110554	      2283 ns/op	       463.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n100/delete-24                	  113648	      2103 ns/op	       463.0 meta-B	     896 B/op	       1 allocs/op
+BenchmarkDMT/n100/resurrect-24             	   29252	      5296 ns/op	       463.0 meta-B	       389.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n100/resurrect-24             	   27529	      5075 ns/op	       463.0 meta-B	       389.0 proof-B	    1528 B/op	       6 allocs/op
+BenchmarkDMT/n100/resurrect-24             	   29270	      5004 ns/op	       463.0 meta-B	       389.0 proof-B	    1528 B/op	       6 allocs/op
+PASS
+ok  	github.com/ethereum/go-ethereum/trie/archive/mpt/dmt	33.262s

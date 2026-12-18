@@ -1,0 +1,135 @@
+{
+  "8": {
+    "dmt": {
+      "Engine": "amt",
+      "Next": 81920,
+      "Blocks": 81920,
+      "Ops": 154997,
+      "Depth": 8,
+      "Root": "PZ/cW17IAxPhDsPbVLvqbI+OczaWYL++GR9bpfhPWS8=",
+      "Schedule": "BQAAAAAAAAAAAAAAAUsAAAAAAAngMQ==",
+      "Version": 19005,
+      "Hot": 183,
+      "Entries": 9140,
+      "Digest": "31c1b028e4486a136fa967c4e174bf95c5d4f0700bccdc8097510048f18263c2",
+      "Accounts": "788f70c75a5fd63205fabc35ac54ad4ffaa62a3b9bdb78ab5fa4b72287c1468a"
+    },
+    "ecmh": {
+      "Engine": "amt",
+      "Next": 81920,
+      "Blocks": 81920,
+      "Ops": 154997,
+      "Depth": 8,
+      "Root": "PAC4XAhyiVMrCsbuxqz9X0A2Tb4Kx9dbTUkfLCNXgSk=",
+      "Schedule": "AwAAAAAAAAAAAAAAAU4AAAAAAAngQw==",
+      "Version": 19005,
+      "Hot": 183,
+      "Entries": 9140,
+      "Digest": "31c1b028e4486a136fa967c4e174bf95c5d4f0700bccdc8097510048f18263c2",
+      "Accounts": "788f70c75a5fd63205fabc35ac54ad4ffaa62a3b9bdb78ab5fa4b72287c1468a"
+    },
+    "metrics": {
+      "Proof_Redemptions": [
+        8397,
+        8397
+      ],
+      "Proof_Verify_Count": [
+        7012,
+        7013
+      ],
+      "Block_Unique_Proof_Bytes_Total": [
+        3246177,
+        11270984
+      ]
+    },
+    "restart_matches": true
+  },
+  "12": {
+    "dmt": {
+      "Engine": "amt",
+      "Next": 81920,
+      "Blocks": 81920,
+      "Ops": 154997,
+      "Depth": 12,
+      "Root": "li+xe2+VnS9UCboJeYOo5aJJfBT5bACKjmQRGGl1pZc=",
+      "Schedule": "BQAAAAAAAAAAAAAAD3wAAAAAAAhxpw==",
+      "Version": 15299,
+      "Hot": 1862,
+      "Entries": 9140,
+      "Digest": "31c1b028e4486a136fa967c4e174bf95c5d4f0700bccdc8097510048f18263c2",
+      "Accounts": "788f70c75a5fd63205fabc35ac54ad4ffaa62a3b9bdb78ab5fa4b72287c1468a"
+    },
+    "ecmh": {
+      "Engine": "amt",
+      "Next": 81920,
+      "Blocks": 81920,
+      "Ops": 154997,
+      "Depth": 12,
+      "Root": "Ss/dG0Hnhpc59Ji/tfILfG8p4BhZGN5p6C+e4aC9GEw=",
+      "Schedule": "AwAAAAAAAAAAAAAAD30AAAAAAAhxsA==",
+      "Version": 15299,
+      "Hot": 1862,
+      "Entries": 9140,
+      "Digest": "31c1b028e4486a136fa967c4e174bf95c5d4f0700bccdc8097510048f18263c2",
+      "Accounts": "788f70c75a5fd63205fabc35ac54ad4ffaa62a3b9bdb78ab5fa4b72287c1468a"
+    },
+    "metrics": {
+      "Proof_Redemptions": [
+        1628,
+        1628
+      ],
+      "Proof_Verify_Count": [
+        1416,
+        1416
+      ],
+      "Block_Unique_Proof_Bytes_Total": [
+        343319,
+        370879
+      ]
+    }
+  },
+  "19": {
+    "dmt": {
+      "Engine": "amt",
+      "Next": 81920,
+      "Blocks": 81920,
+      "Ops": 154997,
+      "Depth": 19,
+      "Root": "iovpQlmIZYmFvcP7C9Xh8YbKjoPwnyFZmwBwqjn6CUc=",
+      "Schedule": "BQAAAUAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "Version": 8866,
+      "Hot": 9140,
+      "Entries": 9140,
+      "Digest": "31c1b028e4486a136fa967c4e174bf95c5d4f0700bccdc8097510048f18263c2",
+      "Accounts": "788f70c75a5fd63205fabc35ac54ad4ffaa62a3b9bdb78ab5fa4b72287c1468a"
+    },
+    "ecmh": {
+      "Engine": "amt",
+      "Next": 81920,
+      "Blocks": 81920,
+      "Ops": 154997,
+      "Depth": 19,
+      "Root": "iovpQlmIZYmFvcP7C9Xh8YbKjoPwnyFZmwBwqjn6CUc=",
+      "Schedule": "AwAAAUAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "Version": 8866,
+      "Hot": 9140,
+      "Entries": 9140,
+      "Digest": "31c1b028e4486a136fa967c4e174bf95c5d4f0700bccdc8097510048f18263c2",
+      "Accounts": "788f70c75a5fd63205fabc35ac54ad4ffaa62a3b9bdb78ab5fa4b72287c1468a"
+    },
+    "metrics": {
+      "Proof_Redemptions": [
+        0,
+        0
+      ],
+      "Proof_Verify_Count": [
+        0,
+        0
+      ],
+      "Block_Unique_Proof_Bytes_Total": [
+        0,
+        0
+      ]
+    }
+  }
+}

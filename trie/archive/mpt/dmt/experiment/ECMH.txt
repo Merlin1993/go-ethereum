@@ -1,0 +1,132 @@
+goos: windows
+goarch: amd64
+pkg: github.com/ethereum/go-ethereum/trie/archive/mpt
+cpu: AMD Ryzen 9 3900X 12-Core Processor
+BenchmarkECMH/n1/append-24         	    1813	     78131 ns/op	        70.00 meta-B	    1190 B/op	      24 allocs/op
+BenchmarkECMH/n1/append-24         	    1825	     77257 ns/op	        70.00 meta-B	    1190 B/op	      24 allocs/op
+BenchmarkECMH/n1/append-24         	    1869	     77759 ns/op	        70.00 meta-B	    1190 B/op	      24 allocs/op
+BenchmarkECMH/n1/delete-24         	    1874	     76051 ns/op	        70.00 meta-B	    1222 B/op	      24 allocs/op
+BenchmarkECMH/n1/delete-24         	    1900	     76088 ns/op	        70.00 meta-B	    1222 B/op	      24 allocs/op
+BenchmarkECMH/n1/delete-24         	    1894	     76227 ns/op	        70.00 meta-B	    1222 B/op	      24 allocs/op
+BenchmarkECMH/n1/payload-gen-24    	 1000000	       208.8 ns/op	        70.00 meta-B	        81.00 proof-B	      96 B/op	       1 allocs/op
+BenchmarkECMH/n1/payload-gen-24    	 1000000	       167.1 ns/op	        70.00 meta-B	        81.00 proof-B	      96 B/op	       1 allocs/op
+BenchmarkECMH/n1/payload-gen-24    	 1000000	       173.7 ns/op	        70.00 meta-B	        81.00 proof-B	      96 B/op	       1 allocs/op
+BenchmarkECMH/n1/member-verify-24  	    1803	     79217 ns/op	        70.00 meta-B	        81.00 proof-B	    1686 B/op	      29 allocs/op
+BenchmarkECMH/n1/member-verify-24  	    1845	     78469 ns/op	        70.00 meta-B	        81.00 proof-B	    1686 B/op	      29 allocs/op
+BenchmarkECMH/n1/member-verify-24  	    1851	     78015 ns/op	        70.00 meta-B	        81.00 proof-B	    1686 B/op	      29 allocs/op
+BenchmarkECMH/n1/absence-verify-24 	    1819	     80705 ns/op	        70.00 meta-B	        81.00 proof-B	    1686 B/op	      29 allocs/op
+BenchmarkECMH/n1/absence-verify-24 	    1834	     78823 ns/op	        70.00 meta-B	        81.00 proof-B	    1686 B/op	      29 allocs/op
+BenchmarkECMH/n1/absence-verify-24 	    1850	     78159 ns/op	        70.00 meta-B	        81.00 proof-B	    1686 B/op	      29 allocs/op
+BenchmarkECMH/n1/resurrect-24      	     906	    157411 ns/op	        70.00 meta-B	        81.00 proof-B	    3036 B/op	      55 allocs/op
+BenchmarkECMH/n1/resurrect-24      	     866	    159356 ns/op	        70.00 meta-B	        81.00 proof-B	    3036 B/op	      55 allocs/op
+BenchmarkECMH/n1/resurrect-24      	     932	    157670 ns/op	        70.00 meta-B	        81.00 proof-B	    3036 B/op	      55 allocs/op
+BenchmarkECMH/n5/append-24         	    1574	     89947 ns/op	        78.00 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n5/append-24         	    1620	     90707 ns/op	        78.00 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n5/append-24         	    1579	     89227 ns/op	        78.00 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n5/delete-24         	    1603	     88845 ns/op	        78.00 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n5/delete-24         	    1615	     89056 ns/op	        78.00 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n5/delete-24         	    1622	     88860 ns/op	        78.00 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n5/payload-gen-24    	  318915	       525.5 ns/op	        78.00 meta-B	       369.0 proof-B	     464 B/op	       2 allocs/op
+BenchmarkECMH/n5/payload-gen-24    	  341394	       561.4 ns/op	        78.00 meta-B	       369.0 proof-B	     464 B/op	       2 allocs/op
+BenchmarkECMH/n5/payload-gen-24    	  384368	       592.8 ns/op	        78.00 meta-B	       369.0 proof-B	     464 B/op	       2 allocs/op
+BenchmarkECMH/n5/member-verify-24  	     418	    344628 ns/op	        78.00 meta-B	       369.0 proof-B	    6766 B/op	     134 allocs/op
+BenchmarkECMH/n5/member-verify-24  	     418	    351541 ns/op	        78.00 meta-B	       369.0 proof-B	    6766 B/op	     134 allocs/op
+BenchmarkECMH/n5/member-verify-24  	     420	    341289 ns/op	        78.00 meta-B	       369.0 proof-B	    6766 B/op	     134 allocs/op
+BenchmarkECMH/n5/absence-verify-24 	     417	    341700 ns/op	        78.00 meta-B	       369.0 proof-B	    6766 B/op	     134 allocs/op
+BenchmarkECMH/n5/absence-verify-24 	     418	    343339 ns/op	        78.00 meta-B	       369.0 proof-B	    6766 B/op	     134 allocs/op
+BenchmarkECMH/n5/absence-verify-24 	     423	    341335 ns/op	        78.00 meta-B	       369.0 proof-B	    6766 B/op	     134 allocs/op
+BenchmarkECMH/n5/resurrect-24      	     327	    435209 ns/op	        78.00 meta-B	       369.0 proof-B	    8532 B/op	     162 allocs/op
+BenchmarkECMH/n5/resurrect-24      	     328	    433377 ns/op	        78.00 meta-B	       369.0 proof-B	    8532 B/op	     162 allocs/op
+BenchmarkECMH/n5/resurrect-24      	     331	    432876 ns/op	        78.00 meta-B	       369.0 proof-B	    8532 B/op	     162 allocs/op
+BenchmarkECMH/n10/append-24        	    1615	     90797 ns/op	        88.00 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n10/append-24        	    1436	     89574 ns/op	        88.00 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n10/append-24        	    1605	     89049 ns/op	        88.00 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n10/delete-24        	    1614	     88685 ns/op	        88.00 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n10/delete-24        	    1594	     88988 ns/op	        88.00 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n10/delete-24        	    1600	     88889 ns/op	        88.00 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n10/payload-gen-24   	  155870	      1176 ns/op	        88.00 meta-B	       729.0 proof-B	     928 B/op	       2 allocs/op
+BenchmarkECMH/n10/payload-gen-24   	  166455	      1071 ns/op	        88.00 meta-B	       729.0 proof-B	     928 B/op	       2 allocs/op
+BenchmarkECMH/n10/payload-gen-24   	  153963	      1157 ns/op	        88.00 meta-B	       729.0 proof-B	     928 B/op	       2 allocs/op
+BenchmarkECMH/n10/member-verify-24 	     213	    671822 ns/op	        88.00 meta-B	       729.0 proof-B	   13460 B/op	     266 allocs/op
+BenchmarkECMH/n10/member-verify-24 	     213	    670114 ns/op	        88.00 meta-B	       729.0 proof-B	   13460 B/op	     266 allocs/op
+BenchmarkECMH/n10/member-verify-24 	     214	    669020 ns/op	        88.00 meta-B	       729.0 proof-B	   13460 B/op	     266 allocs/op
+BenchmarkECMH/n10/absence-verify-24         	     213	    673783 ns/op	        88.00 meta-B	       729.0 proof-B	   13460 B/op	     266 allocs/op
+BenchmarkECMH/n10/absence-verify-24         	     211	    673925 ns/op	        88.00 meta-B	       729.0 proof-B	   13460 B/op	     266 allocs/op
+BenchmarkECMH/n10/absence-verify-24         	     214	    670177 ns/op	        88.00 meta-B	       729.0 proof-B	   13460 B/op	     266 allocs/op
+BenchmarkECMH/n10/resurrect-24              	     188	    762025 ns/op	        88.00 meta-B	       729.0 proof-B	   15690 B/op	     294 allocs/op
+BenchmarkECMH/n10/resurrect-24              	     188	    762814 ns/op	        88.00 meta-B	       729.0 proof-B	   15690 B/op	     294 allocs/op
+BenchmarkECMH/n10/resurrect-24              	     187	    765273 ns/op	        88.00 meta-B	       729.0 proof-B	   15690 B/op	     294 allocs/op
+BenchmarkECMH/n20/append-24                 	    1615	     88197 ns/op	       108.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n20/append-24                 	    1615	     88885 ns/op	       108.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n20/append-24                 	    1627	     88982 ns/op	       108.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n20/delete-24                 	    1540	     89057 ns/op	       108.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n20/delete-24                 	    1622	     88913 ns/op	       108.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n20/delete-24                 	    1615	     89112 ns/op	       108.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n20/payload-gen-24            	   59416	      2267 ns/op	       108.0 meta-B	      1449 proof-B	    1856 B/op	       2 allocs/op
+BenchmarkECMH/n20/payload-gen-24            	   51789	      2408 ns/op	       108.0 meta-B	      1449 proof-B	    1856 B/op	       2 allocs/op
+BenchmarkECMH/n20/payload-gen-24            	   71432	      2362 ns/op	       108.0 meta-B	      1449 proof-B	    1856 B/op	       2 allocs/op
+BenchmarkECMH/n20/member-verify-24          	     100	   1353581 ns/op	       108.0 meta-B	      1449 proof-B	   26784 B/op	     526 allocs/op
+BenchmarkECMH/n20/member-verify-24          	     100	   1352975 ns/op	       108.0 meta-B	      1449 proof-B	   26784 B/op	     526 allocs/op
+BenchmarkECMH/n20/member-verify-24          	     100	   1341294 ns/op	       108.0 meta-B	      1449 proof-B	   26784 B/op	     526 allocs/op
+BenchmarkECMH/n20/absence-verify-24         	     100	   1338205 ns/op	       108.0 meta-B	      1449 proof-B	   26784 B/op	     526 allocs/op
+BenchmarkECMH/n20/absence-verify-24         	     100	   1331055 ns/op	       108.0 meta-B	      1449 proof-B	   26784 B/op	     526 allocs/op
+BenchmarkECMH/n20/absence-verify-24         	     100	   1330617 ns/op	       108.0 meta-B	      1449 proof-B	   26784 B/op	     526 allocs/op
+BenchmarkECMH/n20/resurrect-24              	      99	   1428323 ns/op	       108.0 meta-B	      1449 proof-B	   29942 B/op	     554 allocs/op
+BenchmarkECMH/n20/resurrect-24              	      97	   1425604 ns/op	       108.0 meta-B	      1449 proof-B	   29942 B/op	     554 allocs/op
+BenchmarkECMH/n20/resurrect-24              	      99	   1425473 ns/op	       108.0 meta-B	      1449 proof-B	   29942 B/op	     554 allocs/op
+BenchmarkECMH/n50/append-24                 	    1617	     88717 ns/op	       168.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n50/append-24                 	    1602	     88772 ns/op	       168.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n50/append-24                 	    1626	     88667 ns/op	       168.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n50/delete-24                 	    1611	     89395 ns/op	       168.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n50/delete-24                 	    1584	     89463 ns/op	       168.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n50/delete-24                 	    1599	     88389 ns/op	       168.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n50/payload-gen-24            	   21272	      6794 ns/op	       168.0 meta-B	      3609 proof-B	    4992 B/op	       2 allocs/op
+BenchmarkECMH/n50/payload-gen-24            	   26288	      6166 ns/op	       168.0 meta-B	      3609 proof-B	    4992 B/op	       2 allocs/op
+BenchmarkECMH/n50/payload-gen-24            	   22011	      6758 ns/op	       168.0 meta-B	      3609 proof-B	    4992 B/op	       2 allocs/op
+BenchmarkECMH/n50/member-verify-24          	      42	   3325183 ns/op	       168.0 meta-B	      3609 proof-B	   66004 B/op	    1306 allocs/op
+BenchmarkECMH/n50/member-verify-24          	      42	   3291814 ns/op	       168.0 meta-B	      3609 proof-B	   66004 B/op	    1306 allocs/op
+BenchmarkECMH/n50/member-verify-24          	      42	   3321776 ns/op	       168.0 meta-B	      3609 proof-B	   66004 B/op	    1306 allocs/op
+BenchmarkECMH/n50/absence-verify-24         	      43	   3309833 ns/op	       168.0 meta-B	      3609 proof-B	   66004 B/op	    1306 allocs/op
+BenchmarkECMH/n50/absence-verify-24         	      42	   3310181 ns/op	       168.0 meta-B	      3609 proof-B	   66004 B/op	    1306 allocs/op
+BenchmarkECMH/n50/absence-verify-24         	      42	   3304940 ns/op	       168.0 meta-B	      3609 proof-B	   66004 B/op	    1306 allocs/op
+BenchmarkECMH/n50/resurrect-24              	      40	   3451218 ns/op	       168.0 meta-B	      3609 proof-B	   72298 B/op	    1334 allocs/op
+BenchmarkECMH/n50/resurrect-24              	      42	   3402436 ns/op	       168.0 meta-B	      3609 proof-B	   72298 B/op	    1334 allocs/op
+BenchmarkECMH/n50/resurrect-24              	      39	   3441331 ns/op	       168.0 meta-B	      3609 proof-B	   72298 B/op	    1334 allocs/op
+BenchmarkECMH/n80/append-24                 	    1633	     89733 ns/op	       228.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n80/append-24                 	    1616	     89607 ns/op	       228.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n80/append-24                 	    1610	     88836 ns/op	       228.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n80/delete-24                 	    1638	     88065 ns/op	       228.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n80/delete-24                 	    1632	     88358 ns/op	       228.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n80/delete-24                 	    1592	     88992 ns/op	       228.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n80/payload-gen-24            	   14156	     10022 ns/op	       228.0 meta-B	      5769 proof-B	    7552 B/op	       2 allocs/op
+BenchmarkECMH/n80/payload-gen-24            	   12824	     11679 ns/op	       228.0 meta-B	      5769 proof-B	    7552 B/op	       2 allocs/op
+BenchmarkECMH/n80/payload-gen-24            	   12484	     11075 ns/op	       228.0 meta-B	      5769 proof-B	    7552 B/op	       2 allocs/op
+BenchmarkECMH/n80/member-verify-24          	      26	   5297746 ns/op	       228.0 meta-B	      5769 proof-B	  106600 B/op	    2086 allocs/op
+BenchmarkECMH/n80/member-verify-24          	      26	   5326777 ns/op	       228.0 meta-B	      5769 proof-B	  106600 B/op	    2086 allocs/op
+BenchmarkECMH/n80/member-verify-24          	      26	   5295665 ns/op	       228.0 meta-B	      5769 proof-B	  106600 B/op	    2086 allocs/op
+BenchmarkECMH/n80/absence-verify-24         	      26	   5308215 ns/op	       228.0 meta-B	      5769 proof-B	  106600 B/op	    2086 allocs/op
+BenchmarkECMH/n80/absence-verify-24         	      26	   5311188 ns/op	       228.0 meta-B	      5769 proof-B	  106600 B/op	    2086 allocs/op
+BenchmarkECMH/n80/absence-verify-24         	      26	   5325265 ns/op	       228.0 meta-B	      5769 proof-B	  106600 B/op	    2086 allocs/op
+BenchmarkECMH/n80/resurrect-24              	      26	   5399008 ns/op	       228.0 meta-B	      5769 proof-B	  115454 B/op	    2114 allocs/op
+BenchmarkECMH/n80/resurrect-24              	      26	   5467442 ns/op	       228.0 meta-B	      5769 proof-B	  115454 B/op	    2114 allocs/op
+BenchmarkECMH/n80/resurrect-24              	      25	   5471616 ns/op	       228.0 meta-B	      5769 proof-B	  115454 B/op	    2114 allocs/op
+BenchmarkECMH/n100/append-24                	    1593	     89329 ns/op	       268.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n100/append-24                	    1622	     87918 ns/op	       268.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n100/append-24                	    1657	     88276 ns/op	       268.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n100/delete-24                	    1563	     88802 ns/op	       268.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n100/delete-24                	    1617	     90149 ns/op	       268.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n100/delete-24                	    1609	     88818 ns/op	       268.0 meta-B	    1270 B/op	      25 allocs/op
+BenchmarkECMH/n100/payload-gen-24           	   10000	     13397 ns/op	       268.0 meta-B	      7209 proof-B	    9984 B/op	       2 allocs/op
+BenchmarkECMH/n100/payload-gen-24           	   10000	     13723 ns/op	       268.0 meta-B	      7209 proof-B	    9984 B/op	       2 allocs/op
+BenchmarkECMH/n100/payload-gen-24           	   10000	     14081 ns/op	       268.0 meta-B	      7209 proof-B	    9984 B/op	       2 allocs/op
+BenchmarkECMH/n100/member-verify-24         	      20	   6683390 ns/op	       268.0 meta-B	      7209 proof-B	  132000 B/op	    2606 allocs/op
+BenchmarkECMH/n100/member-verify-24         	      20	   6701170 ns/op	       268.0 meta-B	      7209 proof-B	  132000 B/op	    2606 allocs/op
+BenchmarkECMH/n100/member-verify-24         	      21	   6631057 ns/op	       268.0 meta-B	      7209 proof-B	  132000 B/op	    2606 allocs/op
+BenchmarkECMH/n100/absence-verify-24        	      21	   6574252 ns/op	       268.0 meta-B	      7209 proof-B	  132000 B/op	    2606 allocs/op
+BenchmarkECMH/n100/absence-verify-24        	      21	   6662705 ns/op	       268.0 meta-B	      7209 proof-B	  132000 B/op	    2606 allocs/op
+BenchmarkECMH/n100/absence-verify-24        	      21	   6621024 ns/op	       268.0 meta-B	      7209 proof-B	  132000 B/op	    2606 allocs/op
+BenchmarkECMH/n100/resurrect-24             	      20	   6780065 ns/op	       268.0 meta-B	      7209 proof-B	  143287 B/op	    2634 allocs/op
+BenchmarkECMH/n100/resurrect-24             	      20	   6820065 ns/op	       268.0 meta-B	      7209 proof-B	  143286 B/op	    2634 allocs/op
+BenchmarkECMH/n100/resurrect-24             	      20	   6784305 ns/op	       268.0 meta-B	      7209 proof-B	  143287 B/op	    2634 allocs/op
+PASS
+ok  	github.com/ethereum/go-ethereum/trie/archive/mpt	19.397s

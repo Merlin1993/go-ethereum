@@ -1,0 +1,113 @@
+{
+  "blocks": [
+    0,
+    81919
+  ],
+  "ops": 154997,
+  "stream": "d30b0358b7a0e2dff084d8092e9ebbd7c6ae57a7ce50e491ab0d14639fb6a84a",
+  "matching_v18_windows": 5,
+  "runs": {
+    "19": {
+      "binary": "3bb0f49a8d4c66edd4b8fdc26e781350370918133f92ecc40c334060f2801642",
+      "ecmh_root": "8a8be9425988658985bdc3fb0bd5e1f186ca8e83f09f21599b0070aa39fa0947",
+      "hot": 9140,
+      "digest": "31c1b028e4486a136fa967c4e174bf95c5d4f0700bccdc8097510048f18263c2",
+      "accounts": "788f70c75a5fd63205fabc35ac54ad4ffaa62a3b9bdb78ab5fa4b72287c1468a",
+      "entries": 9140,
+      "totals": {
+        "Reads": 95700,
+        "Writes": 58771,
+        "Deletes": 526,
+        "Proof_Redemptions": 0,
+        "Archive_Filter_False_Positives": 0
+      },
+      "dmt_shadow": {
+        "Created": 0,
+        "Appended": 0,
+        "Replaced": 0,
+        "Deleted": 0,
+        "Moved": 0,
+        "Reused": 0,
+        "Emptied": 0,
+        "MemberChecks": 0,
+        "AbsenceChecks": 0,
+        "Rebuilds": 0,
+        "Live": 0,
+        "ArchivedKeys": 0,
+        "MaxSize": 0,
+        "FinalMembers": 0,
+        "ForcedAbsences": 0,
+        "CorruptRejected": 0,
+        "TruncatedRejected": 0
+      }
+    },
+    "12": {
+      "binary": "3bb0f49a8d4c66edd4b8fdc26e781350370918133f92ecc40c334060f2801642",
+      "ecmh_root": "4acfdd1b41e7869739f498bfb5f20b7c6f29e0185918de69e82f9ee1a0bd184c",
+      "hot": 1862,
+      "digest": "31c1b028e4486a136fa967c4e174bf95c5d4f0700bccdc8097510048f18263c2",
+      "accounts": "788f70c75a5fd63205fabc35ac54ad4ffaa62a3b9bdb78ab5fa4b72287c1468a",
+      "entries": 9140,
+      "totals": {
+        "Reads": 95700,
+        "Writes": 58771,
+        "Deletes": 526,
+        "Proof_Redemptions": 1628,
+        "Archive_Filter_False_Positives": 0
+      },
+      "dmt_shadow": {
+        "Created": 3965,
+        "Appended": 8906,
+        "Replaced": 0,
+        "Deleted": 1628,
+        "Moved": 538,
+        "Reused": 299,
+        "Emptied": 701,
+        "MemberChecks": 1631,
+        "AbsenceChecks": 0,
+        "Rebuilds": 8062,
+        "Live": 3264,
+        "ArchivedKeys": 7278,
+        "MaxSize": 100,
+        "FinalMembers": 7278,
+        "ForcedAbsences": 12,
+        "CorruptRejected": 12,
+        "TruncatedRejected": 12
+      }
+    },
+    "8": {
+      "binary": "3bb0f49a8d4c66edd4b8fdc26e781350370918133f92ecc40c334060f2801642",
+      "ecmh_root": "3c00b85c087289532b0ac6eec6acfd5f40364dbe0ac7d75b4d491f2c23578129",
+      "hot": 183,
+      "digest": "31c1b028e4486a136fa967c4e174bf95c5d4f0700bccdc8097510048f18263c2",
+      "accounts": "788f70c75a5fd63205fabc35ac54ad4ffaa62a3b9bdb78ab5fa4b72287c1468a",
+      "entries": 9140,
+      "totals": {
+        "Reads": 95700,
+        "Writes": 58771,
+        "Deletes": 526,
+        "Proof_Redemptions": 8397,
+        "Archive_Filter_False_Positives": 0
+      },
+      "dmt_shadow": {
+        "Created": 334,
+        "Appended": 17354,
+        "Replaced": 0,
+        "Deleted": 8397,
+        "Moved": 5764,
+        "Reused": 5219,
+        "Emptied": 75,
+        "MemberChecks": 8410,
+        "AbsenceChecks": 0,
+        "Rebuilds": 18547,
+        "Live": 259,
+        "ArchivedKeys": 8957,
+        "MaxSize": 100,
+        "FinalMembers": 8957,
+        "ForcedAbsences": 12,
+        "CorruptRejected": 12,
+        "TruncatedRejected": 12
+      }
+    }
+  }
+}

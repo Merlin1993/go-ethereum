@@ -1,0 +1,18 @@
+{
+  "buckets": 2816728,
+  "entries": 197702998,
+  "mean_occupancy": 70.18888511776785,
+  "frontier_bytes": 272879200,
+  "mean_frontier_bytes": 96.87807981459339,
+  "extra_index_bytes": 197702998,
+  "ecmh_meta_excl_prefix_bytes": 586943500,
+  "dmt_meta_excl_prefix_bytes": 1054708970,
+  "extra_bytes": 467765470,
+  "mean_extra_bytes": 166.06696493236123,
+  "v16_full_bytes": 4230640563,
+  "mpt_bytes": 21966874698,
+  "projected_full_bytes": 4698406033,
+  "increase_pct": 11.056611003329994,
+  "v16_saving_pct": 80.74081715691133,
+  "projected_saving_pct": 78.61140422753095
+}

@@ -1,0 +1,30 @@
+ok  	github.com/ethereum/go-ethereum/trie/archive/mpt	13.228s
+ok  	github.com/ethereum/go-ethereum/trie/archive/mpt/dmt	1.409s
+ok  	github.com/ethereum/go-ethereum/trie/archive/mpt/ecmh	0.977s
+ok  	github.com/ethereum/go-ethereum/trie/archive/mpt/ecmh_v7bench	0.908s [no tests to run]
+ok  	github.com/ethereum/go-ethereum/trie/archive/mpt/hx	5.375s
+ok  	github.com/ethereum/go-ethereum/trie/archive/cuckoo	0.630s
+=== RUN   TestArchiveECMHSHA256Input
+--- PASS: TestArchiveECMHSHA256Input (0.00s)
+=== RUN   TestMPTBlockProofCoverageWithColdMutation
+=== RUN   TestMPTBlockProofCoverageWithColdMutation/empty
+=== RUN   TestMPTBlockProofCoverageWithColdMutation/read
+=== RUN   TestMPTBlockProofCoverageWithColdMutation/cold_write_without_read
+=== RUN   TestMPTBlockProofCoverageWithColdMutation/deduplicated_bucket
+=== RUN   TestMPTBlockProofCoverageWithColdMutation/read_missing_proof
+=== RUN   TestMPTBlockProofCoverageWithColdMutation/write_missing_proof
+=== RUN   TestMPTBlockProofCoverageWithColdMutation/unaccounted_proof
+--- PASS: TestMPTBlockProofCoverageWithColdMutation (0.00s)
+    --- PASS: TestMPTBlockProofCoverageWithColdMutation/empty (0.00s)
+    --- PASS: TestMPTBlockProofCoverageWithColdMutation/read (0.00s)
+    --- PASS: TestMPTBlockProofCoverageWithColdMutation/cold_write_without_read (0.00s)
+    --- PASS: TestMPTBlockProofCoverageWithColdMutation/deduplicated_bucket (0.00s)
+    --- PASS: TestMPTBlockProofCoverageWithColdMutation/read_missing_proof (0.00s)
+    --- PASS: TestMPTBlockProofCoverageWithColdMutation/write_missing_proof (0.00s)
+    --- PASS: TestMPTBlockProofCoverageWithColdMutation/unaccounted_proof (0.00s)
+=== RUN   TestBlindAppendDeduplicatesExistingBucketKey
+--- PASS: TestBlindAppendDeduplicatesExistingBucketKey (0.00s)
+=== RUN   TestFullBucketAbsorbsDuplicateWithoutTakingNewKey
+--- PASS: TestFullBucketAbsorbsDuplicateWithoutTakingNewKey (0.00s)
+PASS
+ok  	github.com/ethereum/go-ethereum/trie/archive	2.221s
