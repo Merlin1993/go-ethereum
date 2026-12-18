@@ -2,14 +2,14 @@ package tree
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/ethereum/go-ethereum/internal/jointreplay"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ethereum/go-ethereum/internal/jointreplay"
 )
 
 type resumeRecord struct {
@@ -43,11 +43,15 @@ func (j *jointInput) openAccounts(t *testing.T, run jointreplay.Run, resume, dig
 }
 
 func readState(t *testing.T, j *jointInput, engine string, depth uint64) *resumeRecord {
+	encoding := jointreplay.CompactRLP
+	if engine != "mpt" {
+		encoding = jointreplay.DigestOnly
+	}
 	dir := os.Getenv("JOINT_RESUME")
 	p := &resumeRecord{Engine: engine, Depth: depth}
 	if dir == "" {
 		var err error
-		p.Run, err = jointreplay.Open("traceCompare", j.meta.First, *traceCompareEndBlock, 0, nil)
+		p.Run, err = jointreplay.Open("traceCompare", encoding, j.meta.First, *traceCompareEndBlock, 0, nil)
 		mustOK(t, err)
 		j.openAccounts(t, p.Run, "", "")
 		return p
@@ -59,7 +63,7 @@ func readState(t *testing.T, j *jointInput, engine string, depth uint64) *resume
 	if p.Engine != engine || depth != p.Depth || p.Next != j.meta.First || len(p.Root) != 32 {
 		t.Fatal("checkpoint configuration mismatch")
 	}
-	p.Run, e = jointreplay.Open("traceCompare", j.meta.First, *traceCompareEndBlock, p.Blocks, &p.Run)
+	p.Run, e = jointreplay.Open("traceCompare", encoding, j.meta.First, *traceCompareEndBlock, p.Blocks, &p.Run)
 	mustOK(t, e)
 	j.openAccounts(t, p.Run, dir, p.Accounts)
 	return p
@@ -67,27 +71,13 @@ func readState(t *testing.T, j *jointInput, engine string, depth uint64) *resume
 
 type eachFn func(func([]byte, []byte) bool)
 
-func logicalScan(t *testing.T, each eachFn) (uint64, string) {
-	h := sha256.New()
-	var n uint64
-	var last []byte
-	each(func(k, v []byte) bool {
-		if len(k) != 32 || len(v) != 32 || bytes.Compare(k, last) <= 0 {
-			t.Fatalf("bad key or value %x", k)
-		}
-		last = append(last[:0], k...)
-		n++
-		h.Write(k)
-		h.Write(v)
-		return true
-	})
-	return n, fmt.Sprintf("%x", h.Sum(nil))
-}
 func (p *resumeRecord) verify(t *testing.T, each eachFn) {
 	if os.Getenv("JOINT_RESUME") == "" {
 		return
 	}
-	if n, sum := logicalScan(t, each); n != p.Entries || sum != p.Digest {
+	n, sum, err := p.Run.ValueEncoding.Scan(each)
+	mustOK(t, err)
+	if n != p.Entries || sum != p.Digest {
 		t.Fatalf("checkpoint differs %d %s expected %d %s", n, sum, p.Entries, p.Digest)
 	}
 	fmt.Printf("REOPENED next=%d entries=%d digest=%s\n", p.Next, p.Entries, p.Digest)
@@ -97,7 +87,9 @@ func (p *resumeRecord) save(t *testing.T, j *jointInput, dir string, root []byte
 	p.Blocks += j.seq
 	p.Ops += j.total
 	p.Root = bytes.Clone(root)
-	p.Entries, p.Digest = logicalScan(t, each)
+	var err error
+	p.Entries, p.Digest, err = p.Run.ValueEncoding.Scan(each)
+	mustOK(t, err)
 	digest, e := j.accounts.Save(dir)
 	mustOK(t, e)
 	p.Accounts = digest

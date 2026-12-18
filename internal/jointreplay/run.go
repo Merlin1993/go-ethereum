@@ -20,6 +20,7 @@ const Interval = 32 * Window
 
 // Run describes the entire experiment, never just the current process.
 type Run struct {
+	ValueEncoding              ValueEncoding
 	First, Last                uint64
 	BinarySHA256, ConfigSHA256 string
 	ManifestSHA256, SeedSHA256 string
@@ -115,6 +116,8 @@ func (r Run) CheckInput(height uint64, hash string) error {
 
 func (r Run) compatible(old Run) error {
 	switch {
+	case old.ValueEncoding != r.ValueEncoding:
+		return fmt.Errorf("checkpoint value encoding %q does not match %q", old.ValueEncoding, r.ValueEncoding)
 	case old.BinarySHA256 == "":
 		return fmt.Errorf("unbound checkpoint: use its original binary or start a fresh run")
 	case old.First != r.First || old.Last != r.Last:
@@ -135,8 +138,12 @@ func (r Run) compatible(old Run) error {
 // denotes the full ordered window list. Without a manifest, historical runs
 // from block 0 keep their original schedule. Set JOINT_RUN_LAST explicitly
 // for any other segmented replay without a manifest.
-func Open(prefix string, start, end, blocks uint64, prior *Run) (Run, error) {
+func Open(prefix string, encoding ValueEncoding, start, end, blocks uint64, prior *Run) (Run, error) {
 	var r Run
+	if encoding != CompactRLP && encoding != DigestOnly {
+		return r, fmt.Errorf("invalid value encoding %q", encoding)
+	}
+	r.ValueEncoding = encoding
 	if start > end || blocks > start {
 		return r, fmt.Errorf("invalid segment bounds")
 	}

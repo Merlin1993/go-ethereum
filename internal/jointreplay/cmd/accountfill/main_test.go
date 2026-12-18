@@ -63,7 +63,9 @@ func TestSeededCompletion(t *testing.T) {
 	t.Setenv("JOINT_SEED_SHA256", seedID)
 	t.Setenv("JOINT_COMPLETIONS", filepath.Join(out, "index.json"))
 	t.Setenv("JOINT_RUN_LAST", "")
-	open := func() (jointreplay.Run, error) { return jointreplay.Open("traceStress", start, start, 0, nil) }
+	open := func() (jointreplay.Run, error) {
+		return jointreplay.Open("traceStress", jointreplay.CompactRLP, start, start, 0, nil)
+	}
 	r, err := open()
 	if err != nil {
 		t.Fatal(err)

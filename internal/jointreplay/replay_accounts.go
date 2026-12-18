@@ -62,6 +62,7 @@ func (r *Run) loadCompletions(path string) error {
 // read-only supplement. The latter has no database, no seed lookup and no
 // address-indexed cache. The original input still drives all tree reads.
 type ReplayAccounts struct {
+	encoding           ValueEncoding
 	table              *Accounts
 	windows            []completion.Window
 	dir                string
@@ -84,7 +85,7 @@ func (run Run) OpenReplayAccounts(work, previous, want string, start, end uint64
 		if err != nil {
 			return nil, err
 		}
-		return &ReplayAccounts{table: a}, nil
+		return &ReplayAccounts{encoding: run.ValueEncoding, table: a}, nil
 	}
 	if want != "" || start < run.First || end > run.Last || start > end || (start-run.First)%Window != 0 || (end != run.Last && (end-run.First+1)%Window != 0) {
 		return nil, errors.New("incompatible account checkpoint or segment bounds")
@@ -99,7 +100,7 @@ func (run Run) OpenReplayAccounts(work, previous, want string, start, end uint64
 			return nil, fmt.Errorf("invalid account supplement %s", w.Name())
 		}
 	}
-	return &ReplayAccounts{dir: run.completions.dir, windows: ws}, nil
+	return &ReplayAccounts{encoding: run.ValueEncoding, dir: run.completions.dir, windows: ws}, nil
 }
 
 // BeginBlock also opens a stream for an empty window. This is important for

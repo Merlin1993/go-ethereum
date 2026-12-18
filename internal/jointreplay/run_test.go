@@ -31,18 +31,19 @@ func TestResume(t *testing.T) {
 	}
 	const first = 18893173
 	t.Setenv("JOINT_RUN_LAST", "24136052")
-	r, err := Open("traceStress", first, first+Interval-1, 0, nil)
+	r, err := Open("traceStress", CompactRLP, first, first+Interval-1, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resume := func(prior Run) error {
-		_, err := Open("traceStress", first+Interval, first+2*Interval-1, Interval, &prior)
+		_, err := Open("traceStress", CompactRLP, first+Interval, first+2*Interval-1, Interval, &prior)
 		return err
 	}
 	if err = resume(r); err != nil {
 		t.Fatal(err)
 	}
 	for _, modify := range []func(*Run){
+		func(x *Run) { x.ValueEncoding = "" }, func(x *Run) { x.ValueEncoding = DigestOnly },
 		func(x *Run) { x.First++ }, func(x *Run) { x.Last-- }, func(x *Run) { x.BinarySHA256 = "" },
 		func(x *Run) { x.BinarySHA256 = "other" }, func(x *Run) { x.ManifestSHA256 = "other" },
 		func(x *Run) { x.ConfigSHA256 = "other" }, func(x *Run) { x.SeedSHA256 = "other" },
@@ -92,17 +93,17 @@ func TestManifest(t *testing.T) {
 		}
 	}
 	write(data)
-	r, e := Open("traceCompare", 9, 16392, 0, nil)
+	r, e := Open("traceCompare", CompactRLP, 9, 16392, 0, nil)
 	if e != nil || r.CheckInput(16392, a) != nil || r.CheckInput(16392, b) == nil || r.CheckInput(16391, a) == nil || r.Compact(16392) {
 		t.Fatal(r, e)
 	}
-	tail, e := Open("traceCompare", 16393, 16395, Window, &r)
+	tail, e := Open("traceCompare", CompactRLP, 16393, 16395, Window, &r)
 	if e != nil || !tail.Compact(16395) || tail.CheckInput(16395, b) != nil {
 		t.Fatal(tail, e)
 	}
 	for _, s := range []string{strings.Replace(data, b, a, 1), strings.Replace(data, "16393", "16394", 1), "[]"} {
 		write(s)
-		if _, e := Open("traceCompare", 16393, 16395, Window, &r); e == nil {
+		if _, e := Open("traceCompare", CompactRLP, 16393, 16395, Window, &r); e == nil {
 			t.Fatal("changed manifest accepted")
 		}
 	}

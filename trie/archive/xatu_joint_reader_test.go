@@ -7,14 +7,14 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/internal/jointreplay"
-	"github.com/ethereum/go-ethereum/trie/utils"
 	"hash"
 	"io"
 	"os"
 	"testing"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/internal/jointreplay"
+	"github.com/ethereum/go-ethereum/trie/utils"
 )
 
 type jointInput struct {
@@ -109,15 +109,11 @@ func (j *jointInput) next(t *testing.T) (uint64, []traceStressOp, bool, error) {
 		default:
 			x.kind = traceStressPut
 			x.operation = "write"
-			if op == 5 {
-				x.value = crypto.Keccak256(v[:32])
-			} else {
-				acc, err := j.accounts.Update(uint32(b), be.Uint32(f[:4]), a, op, v)
-				if err != nil {
-					return b, nil, false, fmt.Errorf("block %d account %x: %w", b, a, err)
-				}
-				x.value = crypto.Keccak256(acc[:])
+			value, err := j.accounts.WriteValue(uint32(b), be.Uint32(f[:4]), a, op, v)
+			if err != nil {
+				return b, nil, false, fmt.Errorf("block %d address %x opcode %d: %w", b, a, op, err)
 			}
+			x.value = value
 		}
 	}
 	if err := j.accounts.EndBlock(b); err != nil {
